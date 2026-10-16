@@ -47,6 +47,8 @@ namespace MTF.SoundTool.Base.Types
         public bool IsLooped { get; set; }
         public int CoefOffset { get; set; }
         public int StreamOffset { get; set; }
+        public int Cues { get; set; }
+        public byte[] HeaderData { get; set; }
 
         // Extra Data
         public TimeSpan DurationSpan { get; set; }

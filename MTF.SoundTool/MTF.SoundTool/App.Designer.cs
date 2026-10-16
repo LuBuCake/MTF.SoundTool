@@ -88,6 +88,8 @@ namespace MTF.SoundTool
             this.ToolControlGP = new DevExpress.XtraEditors.GroupControl();
             this.ClearFilesButton = new DevExpress.XtraEditors.SimpleButton();
             this.ConversionTypeComboBox = new DevExpress.XtraEditors.ComboBoxEdit();
+            this.SampleRateComboBox = new DevExpress.XtraEditors.ComboBoxEdit();
+            this.ChannelsComboBox = new DevExpress.XtraEditors.ComboBoxEdit();
             this.AboutLabelControl = new DevExpress.XtraEditors.LabelControl();
             this.ThemeRadioGroup = new DevExpress.XtraEditors.RadioGroup();
             this.SoundConversionTextEdit = new DevExpress.XtraEditors.TextEdit();
@@ -97,6 +99,7 @@ namespace MTF.SoundTool
             this.GitHubButton = new DevExpress.XtraEditors.SimpleButton();
             this.STRQFileNameTextEdit = new DevExpress.XtraEditors.TextEdit();
             this.CloseSTRQFileButton = new DevExpress.XtraEditors.SimpleButton();
+            this.SyncSTRQAudioButton = new DevExpress.XtraEditors.SimpleButton();
             this.ReplaceSPACDataButton = new DevExpress.XtraEditors.SimpleButton();
             this.ExtractSPACDecodedCheckEdit = new DevExpress.XtraEditors.CheckEdit();
             this.CloseSPACFileButton = new DevExpress.XtraEditors.SimpleButton();
@@ -148,6 +151,8 @@ namespace MTF.SoundTool
             ((System.ComponentModel.ISupportInitialize)(this.ToolControlGP)).BeginInit();
             this.ToolControlGP.SuspendLayout();
             ((System.ComponentModel.ISupportInitialize)(this.ConversionTypeComboBox.Properties)).BeginInit();
+            ((System.ComponentModel.ISupportInitialize)(this.SampleRateComboBox.Properties)).BeginInit();
+            ((System.ComponentModel.ISupportInitialize)(this.ChannelsComboBox.Properties)).BeginInit();
             ((System.ComponentModel.ISupportInitialize)(this.ThemeRadioGroup.Properties)).BeginInit();
             ((System.ComponentModel.ISupportInitialize)(this.SoundConversionTextEdit.Properties)).BeginInit();
             ((System.ComponentModel.ISupportInitialize)(this.STRQFileNameTextEdit.Properties)).BeginInit();
@@ -454,6 +459,8 @@ namespace MTF.SoundTool
             this.ToolControlGP.AppearanceCaption.TextOptions.HAlignment = DevExpress.Utils.HorzAlignment.Center;
             this.ToolControlGP.Controls.Add(this.ClearFilesButton);
             this.ToolControlGP.Controls.Add(this.ConversionTypeComboBox);
+            this.ToolControlGP.Controls.Add(this.SampleRateComboBox);
+            this.ToolControlGP.Controls.Add(this.ChannelsComboBox);
             this.ToolControlGP.Controls.Add(this.AboutLabelControl);
             this.ToolControlGP.Controls.Add(this.ThemeRadioGroup);
             this.ToolControlGP.Controls.Add(this.SoundConversionTextEdit);
@@ -463,6 +470,7 @@ namespace MTF.SoundTool
             this.ToolControlGP.Controls.Add(this.GitHubButton);
             this.ToolControlGP.Controls.Add(this.STRQFileNameTextEdit);
             this.ToolControlGP.Controls.Add(this.CloseSTRQFileButton);
+            this.ToolControlGP.Controls.Add(this.SyncSTRQAudioButton);
             this.ToolControlGP.Controls.Add(this.ReplaceSPACDataButton);
             this.ToolControlGP.Controls.Add(this.ExtractSPACDecodedCheckEdit);
             this.ToolControlGP.Controls.Add(this.CloseSPACFileButton);
@@ -504,6 +512,32 @@ namespace MTF.SoundTool
             this.ConversionTypeComboBox.Size = new System.Drawing.Size(157, 20);
             this.ConversionTypeComboBox.TabIndex = 17;
             this.ConversionTypeComboBox.Visible = false;
+            //
+            // SampleRateComboBox
+            //
+            this.SampleRateComboBox.Location = new System.Drawing.Point(17, 127);
+            this.SampleRateComboBox.Name = "SampleRateComboBox";
+            this.SampleRateComboBox.Properties.AllowFocused = false;
+            this.SampleRateComboBox.Properties.Buttons.AddRange(new DevExpress.XtraEditors.Controls.EditorButton[] {
+            new DevExpress.XtraEditors.Controls.EditorButton(DevExpress.XtraEditors.Controls.ButtonPredefines.Combo)});
+            this.SampleRateComboBox.Properties.TextEditStyle = DevExpress.XtraEditors.Controls.TextEditStyles.DisableTextEditor;
+            this.SampleRateComboBox.Properties.UseReadOnlyAppearance = false;
+            this.SampleRateComboBox.Size = new System.Drawing.Size(76, 20);
+            this.SampleRateComboBox.TabIndex = 19;
+            this.SampleRateComboBox.Visible = false;
+            //
+            // ChannelsComboBox
+            //
+            this.ChannelsComboBox.Location = new System.Drawing.Point(98, 127);
+            this.ChannelsComboBox.Name = "ChannelsComboBox";
+            this.ChannelsComboBox.Properties.AllowFocused = false;
+            this.ChannelsComboBox.Properties.Buttons.AddRange(new DevExpress.XtraEditors.Controls.EditorButton[] {
+            new DevExpress.XtraEditors.Controls.EditorButton(DevExpress.XtraEditors.Controls.ButtonPredefines.Combo)});
+            this.ChannelsComboBox.Properties.TextEditStyle = DevExpress.XtraEditors.Controls.TextEditStyles.DisableTextEditor;
+            this.ChannelsComboBox.Properties.UseReadOnlyAppearance = false;
+            this.ChannelsComboBox.Size = new System.Drawing.Size(76, 20);
+            this.ChannelsComboBox.TabIndex = 20;
+            this.ChannelsComboBox.Visible = false;
             // 
             // AboutLabelControl
             // 
@@ -513,7 +547,7 @@ namespace MTF.SoundTool
             this.AboutLabelControl.Name = "AboutLabelControl";
             this.AboutLabelControl.Size = new System.Drawing.Size(139, 13);
             this.AboutLabelControl.TabIndex = 6;
-            this.AboutLabelControl.Text = "By LuBuCake (Wesky) - 2025";
+            this.AboutLabelControl.Text = "By LuBuCake (Wesky) - 2026";
             // 
             // ThemeRadioGroup
             // 
@@ -623,6 +657,19 @@ namespace MTF.SoundTool
             this.CloseSTRQFileButton.TabIndex = 12;
             this.CloseSTRQFileButton.Text = "Close";
             this.CloseSTRQFileButton.Visible = false;
+            // 
+            // SyncSTRQAudioButton
+            // 
+            this.SyncSTRQAudioButton.AllowFocus = false;
+            this.SyncSTRQAudioButton.Appearance.Options.UseTextOptions = true;
+            this.SyncSTRQAudioButton.Appearance.TextOptions.HAlignment = DevExpress.Utils.HorzAlignment.Center;
+            this.SyncSTRQAudioButton.Location = new System.Drawing.Point(17, 98);
+            this.SyncSTRQAudioButton.Name = "SyncSTRQAudioButton";
+            this.SyncSTRQAudioButton.ShowFocusRectangle = DevExpress.Utils.DefaultBoolean.False;
+            this.SyncSTRQAudioButton.Size = new System.Drawing.Size(157, 23);
+            this.SyncSTRQAudioButton.TabIndex = 13;
+            this.SyncSTRQAudioButton.Text = "Sync with audio files";
+            this.SyncSTRQAudioButton.Visible = false;
             // 
             // ReplaceSPACDataButton
             // 
@@ -1218,6 +1265,8 @@ namespace MTF.SoundTool
             this.ToolControlGP.ResumeLayout(false);
             this.ToolControlGP.PerformLayout();
             ((System.ComponentModel.ISupportInitialize)(this.ConversionTypeComboBox.Properties)).EndInit();
+            ((System.ComponentModel.ISupportInitialize)(this.SampleRateComboBox.Properties)).EndInit();
+            ((System.ComponentModel.ISupportInitialize)(this.ChannelsComboBox.Properties)).EndInit();
             ((System.ComponentModel.ISupportInitialize)(this.ThemeRadioGroup.Properties)).EndInit();
             ((System.ComponentModel.ISupportInitialize)(this.SoundConversionTextEdit.Properties)).EndInit();
             ((System.ComponentModel.ISupportInitialize)(this.STRQFileNameTextEdit.Properties)).EndInit();
@@ -1286,6 +1335,7 @@ namespace MTF.SoundTool
         private DevExpress.XtraGrid.Columns.GridColumn STQLoopEndColumn;
         private DevExpress.XtraTab.XtraTabPage SoundEditorTab;
         private DevExpress.XtraEditors.SimpleButton CloseSTRQFileButton;
+        private DevExpress.XtraEditors.SimpleButton SyncSTRQAudioButton;
         private DevExpress.XtraEditors.SimpleButton SaveSTRQFileButton;
         private DevExpress.XtraEditors.SimpleButton OpenSTRQFileButton;
         private DevExpress.XtraEditors.TextEdit STRQFileNameTextEdit;
@@ -1303,6 +1353,8 @@ namespace MTF.SoundTool
         private DevExpress.XtraGrid.Columns.GridColumn SoundFileNameColumn;
         private DevExpress.XtraGrid.Columns.GridColumn SoundFileFormatColumn;
         private DevExpress.XtraEditors.ComboBoxEdit ConversionTypeComboBox;
+        private DevExpress.XtraEditors.ComboBoxEdit SampleRateComboBox;
+        private DevExpress.XtraEditors.ComboBoxEdit ChannelsComboBox;
         private DevExpress.XtraEditors.SimpleButton OpenFilesButton;
         private DevExpress.XtraEditors.SimpleButton SaveFilesButton;
         private DevExpress.XtraEditors.TextEdit SoundConversionTextEdit;

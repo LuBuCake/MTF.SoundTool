@@ -30,6 +30,16 @@ namespace MTF.SoundTool.Base.Helpers
             return JsonConvert.DeserializeObject<AppVersion>(Data);
         }
 
+        public static string SerializeAppSettings(AppSettings Data)
+        {
+            return JsonConvert.SerializeObject(Data, Formatting.Indented);
+        }
+
+        public static AppSettings DeserializeAppSettings(string Data)
+        {
+            return JsonConvert.DeserializeObject<AppSettings>(Data);
+        }
+
         public static void WriteDataFile(string Path, string Data)
         {
             File.WriteAllText(Path, Data);

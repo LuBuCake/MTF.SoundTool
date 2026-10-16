@@ -7,6 +7,10 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "MTF.SoundTool", "MTF.SoundT
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "MTF.SoundTool.Updater", "MTF.SoundTool.Updater\MTF.SoundTool.Updater.csproj", "{EF8430B9-7CD7-4540-81D9-33FB0006D71A}"
 EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "MTF.SoundTool.Core", "MTF.SoundTool.Core\MTF.SoundTool.Core.csproj", "{B9A715DA-33BE-454D-B11E-FC65A614D094}"
+EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "MTF.SoundTool.Tests", "MTF.SoundTool.Tests\MTF.SoundTool.Tests.csproj", "{D82E220D-FBE9-498F-88DE-1CAE0993E581}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -21,6 +25,14 @@ Global
 		{EF8430B9-7CD7-4540-81D9-33FB0006D71A}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{EF8430B9-7CD7-4540-81D9-33FB0006D71A}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{EF8430B9-7CD7-4540-81D9-33FB0006D71A}.Release|Any CPU.Build.0 = Release|Any CPU
+		{B9A715DA-33BE-454D-B11E-FC65A614D094}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{B9A715DA-33BE-454D-B11E-FC65A614D094}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{B9A715DA-33BE-454D-B11E-FC65A614D094}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{B9A715DA-33BE-454D-B11E-FC65A614D094}.Release|Any CPU.Build.0 = Release|Any CPU
+		{D82E220D-FBE9-498F-88DE-1CAE0993E581}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{D82E220D-FBE9-498F-88DE-1CAE0993E581}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{D82E220D-FBE9-498F-88DE-1CAE0993E581}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{D82E220D-FBE9-498F-88DE-1CAE0993E581}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

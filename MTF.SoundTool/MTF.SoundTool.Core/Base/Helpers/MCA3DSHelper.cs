@@ -1,10 +1,22 @@
-﻿using DevExpress.XtraEditors;
+﻿/*
+    This file is part of MTF Sound Tool.
+    MTF Sound Tool is free software: you can redistribute it
+    and/or modify it under the terms of the GNU General Public License
+    as published by the Free Software Foundation, either version 3 of
+    the License, or (at your option) any later version.
+    MTF Sound Tool is distributed in the hope that it will
+    be useful, but WITHOUT ANY WARRANTY; without even the implied
+    warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+    See the GNU General Public License for more details.
+    You should have received a copy of the GNU General Public License
+    along with MTF Sound Tool. If not, see <https://www.gnu.org/licenses/>6.
+*/
+
 using MTF.SoundTool.Base.Types;
 using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Windows.Forms;
 
 namespace MTF.SoundTool.Base.Helpers
 {
@@ -29,7 +41,7 @@ namespace MTF.SoundTool.Base.Helpers
             return (short)value;
         }
 
-        private static short[] DecodeNGCDSP(byte[] soundData, MCA3DSChannel channel)
+        internal static short[] DecodeNGCDSP(byte[] soundData, MCA3DSChannel channel)
         {
             var result = new List<short>();
 
@@ -123,7 +135,8 @@ namespace MTF.SoundTool.Base.Helpers
 
                     if (br.BaseStream.Length - br.BaseStream.Position < 28)
                     {
-                        for (int i = 0; i < br.BaseStream.Length - br.BaseStream.Position; i += 2)
+                        var remaining = (br.BaseStream.Length - br.BaseStream.Position) / 2;
+                        for (int i = 0; i < remaining; i++)
                             pcmBlock.Add(br.ReadInt16());
                         while (pcmBlock.Count() < 16) pcmBlock.Add(0);
                     }
@@ -133,7 +146,9 @@ namespace MTF.SoundTool.Base.Helpers
                             pcmBlock.Add(br.ReadInt16());
                     }
 
-                    var adpcm = NGCDSPEncoder.DSPEncodeFrame(pcmBlock.ToArray(), 14, coefs);
+                    var pcmFrame = pcmBlock.ToArray();
+                    var adpcm = NGCDSPEncoder.DSPEncodeFrame(pcmFrame, 14, coefs);
+                    pcmBlock = pcmFrame.ToList();
                     bw.Write(adpcm);
                 }
             }
@@ -141,15 +156,20 @@ namespace MTF.SoundTool.Base.Helpers
             return ms.ToArray();
         }
 
-        public static bool ValidadeMCAFile(string FilePath, string FileName)
+        public static bool ValidadeMCAFile(string FilePath) => ValidadeMCAFile(FilePath, out _);
+
+        public static bool ValidadeMCAFile(string FilePath, out string Error)
         {
-            using (FileStream FS = new FileStream(FilePath, FileMode.Open))
+            string FileName = Path.GetFileName(FilePath);
+            Error = null;
+
+            using (FileStream FS = new FileStream(FilePath, FileMode.Open, FileAccess.Read))
             {
                 using (BinaryReader BR = new BinaryReader(FS))
                 {
                     if (FS.Length < 30)
                     {
-                        XtraMessageBox.Show($"Error reading {FileName}: The file stream is too short to be a MCA file.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        Error = $"Error reading {FileName}: The file stream is too short to be a MCA file.";
                         return false;
                     }
 
@@ -159,21 +179,23 @@ namespace MTF.SoundTool.Base.Helpers
 
                     if (Format != "MADP")
                     {
-                        XtraMessageBox.Show($"Error reading {FileName}: Incorrect file format, the header must start with the extension string.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        Error = $"Error reading {FileName}: Incorrect file format, the header must start with the extension string.";
                         return false;
                     }
 
-                    int Version = BR.ReadInt16();
-                    if (Version != (int)MCAVersion.V_A)
+                    int Version = BR.ReadUInt16();
+                    if (Version != (int)MCAVersion.V_A && Version != (int)MCAVersion.V_B && Version != (int)MCAVersion.V_C)
                     {
-                        XtraMessageBox.Show($"Error reading {FileName}: Unsupported file version.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        Error = $"Error reading {FileName}: Unsupported file version.";
                         return false;
                     }
+
+                    BR.ReadInt16();
 
                     short NumChannels = BR.ReadInt16();
-                    if (NumChannels > 2)
+                    if (NumChannels < 1 || NumChannels > 2)
                     {
-                        XtraMessageBox.Show($"Error reading {FileName}: Unsupported number of channels ({NumChannels}).", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        Error = $"Error reading {FileName}: Unsupported number of channels ({NumChannels}).";
                         return false;
                     }
 
@@ -182,14 +204,16 @@ namespace MTF.SoundTool.Base.Helpers
             }
         }
 
-        public static MCA3DS ReadMCA(string FilePath, string FileName)
+        public static MCA3DS ReadMCA(string FilePath)
         {
-            if (!ValidadeMCAFile(FilePath, FileName))
-                return null;
+            string FileName = Path.GetFileName(FilePath);
+
+            if (!ValidadeMCAFile(FilePath, out string Error))
+                throw new MTFFormatException(Error);
 
             try
             {
-                using (FileStream FS = new FileStream(FilePath, FileMode.Open))
+                using (FileStream FS = new FileStream(FilePath, FileMode.Open, FileAccess.Read))
                 {
                     using (BinaryReader BR = new BinaryReader(FS))
                     {
@@ -198,7 +222,8 @@ namespace MTF.SoundTool.Base.Helpers
                         for (int i = 0; i < 4; i++)
                             MCAFile.Format += (char)BR.ReadByte();
 
-                        MCAFile.Version = BR.ReadInt32();
+                        MCAFile.Version = BR.ReadUInt16();
+                        BR.ReadUInt16();
                         MCAFile.NumChannels = BR.ReadInt16();
                         MCAFile.Interleave = BR.ReadInt16();
                         MCAFile.Samples = BR.ReadInt32();
@@ -208,25 +233,38 @@ namespace MTF.SoundTool.Base.Helpers
                         MCAFile.HeaderSize = BR.ReadInt32();
                         MCAFile.StreamSize = BR.ReadInt32();
 
-                        int coefStart = 0;
-                        int coefShift = 0;
                         int coefSpacing = 0x30;
+
+                        if (MCAFile.Version >= (int)MCAVersion.V_B)
+                        {
+                            FS.Position = 0x28;
+                            MCAFile.Cues = BR.ReadUInt16();
+                        }
+
+                        if (MCAFile.Version == (int)MCAVersion.V_A)
+                            MCAFile.HeaderSize = (int)(FS.Length - MCAFile.StreamSize);
+
+                        int coefStart = MCAFile.HeaderSize - coefSpacing * MCAFile.NumChannels;
+                        MCAFile.CoefOffset = coefStart + MCAFile.Cues * 0x14;
 
                         switch (MCAFile.Version)
                         {
                             case (int)MCAVersion.V_A:
-                                MCAFile.HeaderSize = (int)(FS.Length - MCAFile.StreamSize);
-                                coefStart = MCAFile.HeaderSize - coefSpacing * MCAFile.NumChannels;
-                                MCAFile.CoefOffset = coefStart + coefShift * 0x14;
                                 MCAFile.StreamOffset = MCAFile.HeaderSize;
-
+                                break;
+                            case (int)MCAVersion.V_B:
+                                MCAFile.StreamOffset = (int)(FS.Length - MCAFile.StreamSize);
+                                break;
+                            case (int)MCAVersion.V_C:
+                                FS.Position = coefStart - 4;
+                                MCAFile.StreamOffset = BR.ReadInt32();
                                 break;
                         }
 
-                        MCAFile.IsLooped = MCAFile.LoopEnd > 0;
-                        if (MCAFile.LoopEnd > MCAFile.Samples)
-                            MCAFile.LoopEnd = MCAFile.Samples;
+                        FS.Position = 0;
+                        MCAFile.HeaderData = BR.ReadBytes(MCAFile.StreamOffset);
 
+                        MCAFile.IsLooped = MCAFile.LoopEnd > 0;
                         MCAFile.Channels = SetupCoefs(FS, BR, MCAFile.CoefOffset, MCAFile.NumChannels, coefSpacing);
 
                         FS.Position = MCAFile.StreamOffset;
@@ -240,19 +278,25 @@ namespace MTF.SoundTool.Base.Helpers
                     }
                 }
             }
-            catch (Exception)
+            catch (Exception Ex)
             {
-                XtraMessageBox.Show($"Error reading {FileName}: File seems to be corrupted, please refer to a valid MCA file when using this tool.", "Ops!", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return null;
+                throw new MTFCorruptedFileException($"Error reading {FileName}: File seems to be corrupted, please refer to a valid MCA file when using this tool.", Ex);
             }
         }
 
-        public static void WriteMCA(string FilePath, MCA3DS MCAFile, bool MessageBox = true)
+        public static void WriteMCA(string FilePath, MCA3DS MCAFile)
         {
             using (FileStream FS = new FileStream(FilePath, FileMode.Create))
             {
                 using (BinaryWriter BW = new BinaryWriter(FS))
                 {
+                    if (MCAFile.HeaderData != null)
+                    {
+                        BW.Write(MCAFile.HeaderData);
+                        BW.Write(MCAFile.SoundData);
+                        return;
+                    }
+
                     BW.Write(MCAFile.Format.ToCharArray());
                     BW.Write(MCAFile.Version);
                     BW.Write(MCAFile.NumChannels);
@@ -278,9 +322,6 @@ namespace MTF.SoundTool.Base.Helpers
                     }
 
                     BW.Write(MCAFile.SoundData);
-
-                    if (MessageBox)
-                        XtraMessageBox.Show("MCA file written sucessfully!", "Done!", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
             }
         }
@@ -398,17 +439,19 @@ namespace MTF.SoundTool.Base.Helpers
                     tmpEnc.Add(EncodeNGCDSP(channelData[i].ToArray(), numSamples, MCAFile.CoefOutput[i]).ToList());
 
                 for (int i = 0; i < WAVEFile.NumChannels; i++)
-                    tmpEnc[i].AddRange(new byte[0x100 - tmpEnc[i].Count() % 0x100]);
+                    if (tmpEnc[i].Count() % 0x100 != 0)
+                        tmpEnc[i].AddRange(new byte[0x100 - tmpEnc[i].Count() % 0x100]);
 
                 encoded = new byte[tmpEnc[0].Count() * WAVEFile.NumChannels];
 
+                byte[][] channelStreams = tmpEnc.Select(x => x.ToArray()).ToArray();
                 int blocksIn = 0;
                 int blocksInData = tmpEnc[0].Count() / 0x100;
 
                 while (blocksIn < blocksInData)
                 {
                     for (int i = 0; i < WAVEFile.NumChannels; i++)
-                        Array.Copy(tmpEnc[i].ToArray(), blocksIn * 0x100, encoded, blocksIn * 0x100 * WAVEFile.NumChannels + i * 0x100, 0x100);
+                        Array.Copy(channelStreams[i], blocksIn * 0x100, encoded, blocksIn * 0x100 * WAVEFile.NumChannels + i * 0x100, 0x100);
 
                     blocksIn++;
                 }
@@ -426,6 +469,129 @@ namespace MTF.SoundTool.Base.Helpers
             MCAFile.StreamSize = encoded.Length;
             MCAFile.SoundData = encoded;
             
+            return MCAFile;
+        }
+
+        private const int V3CoefStart = 0x28;
+
+        private static MCA3DS CreateDefaultTemplate(int NumChannels)
+        {
+            byte[] Header = new byte[V3CoefStart];
+            "MADP".Select(x => (byte)x).ToArray().CopyTo(Header, 0);
+            BitConverter.GetBytes((ushort)MCAVersion.V_A).CopyTo(Header, 0x04);
+            BitConverter.GetBytes(0x34 + 0x30 * NumChannels).CopyTo(Header, 0x1C);
+
+            return new MCA3DS { Format = "MADP", Version = (int)MCAVersion.V_A, NumChannels = (short)NumChannels, HeaderData = Header };
+        }
+
+        private static byte[][] DeinterleaveChannels(byte[] SoundData, int NumChannels, int Interleave)
+        {
+            if (NumChannels == 1)
+                return new[] { SoundData };
+
+            int Blocks = SoundData.Length / (Interleave * NumChannels);
+            byte[][] Result = new byte[NumChannels][];
+
+            for (int c = 0; c < NumChannels; c++)
+            {
+                Result[c] = new byte[Blocks * Interleave];
+
+                for (int b = 0; b < Blocks; b++)
+                    Buffer.BlockCopy(SoundData, (b * NumChannels + c) * Interleave, Result[c], b * Interleave, Interleave);
+            }
+
+            return Result;
+        }
+
+        private static short[] GetChannelContext(byte[] ChannelData, short[][] Coefs, int LoopStart, int LoopEnd)
+        {
+            short[] Context = new short[8];
+            Context[1] = ChannelData[0];
+
+            if (LoopEnd <= 0)
+                return Context;
+
+            MCA3DSChannel Channel = new MCA3DSChannel();
+
+            for (int i = 0; i < 8; i++)
+                for (int j = 0; j < 2; j++)
+                    Channel.adpcmCoefs.Add(Coefs[i][j]);
+
+            short[] Decoded = DecodeNGCDSP(ChannelData, Channel);
+
+            Context[4] = ChannelData[LoopStart / 14 * 8];
+            Context[5] = LoopStart >= 1 ? Decoded[LoopStart - 1] : (short)0;
+            Context[6] = LoopStart >= 2 ? Decoded[LoopStart - 2] : (short)0;
+
+            return Context;
+        }
+
+        public static MCA3DS ConvertToMCA(WAVE WAVEFile, MCA3DS Template, int LoopStart = 0, int LoopEnd = 0)
+        {
+            MCA3DS MCAFile = ConvertToMCA(WAVEFile, LoopStart, LoopEnd);
+
+            if (Template == null)
+                Template = CreateDefaultTemplate(MCAFile.NumChannels);
+
+            int BlockSize = MCAFile.Interleave * MCAFile.NumChannels;
+
+            if (MCAFile.SoundData.Length % BlockSize != 0)
+            {
+                byte[] Padded = new byte[MCAFile.SoundData.Length + BlockSize - MCAFile.SoundData.Length % BlockSize];
+                MCAFile.SoundData.CopyTo(Padded, 0);
+                MCAFile.SoundData = Padded;
+                MCAFile.StreamSize = Padded.Length;
+            }
+
+            int CoefStart = Template.Version == (int)MCAVersion.V_A ? V3CoefStart : Template.HeaderSize - 0x30 * Template.NumChannels;
+            int CoefEnd = CoefStart + 0x30 * MCAFile.NumChannels;
+            int HeaderSize = Template.Version == (int)MCAVersion.V_A ? BitConverter.ToInt32(Template.HeaderData, 0x1C) : CoefEnd;
+            int StreamOffset = Template.Version == (int)MCAVersion.V_C ? (CoefEnd + 0x1F) / 0x20 * 0x20 : CoefEnd;
+            byte[][] ChannelData = DeinterleaveChannels(MCAFile.SoundData, MCAFile.NumChannels, MCAFile.Interleave);
+
+            byte[] Header = new byte[StreamOffset];
+            Array.Copy(Template.HeaderData, Header, CoefStart);
+
+            using (BinaryWriter BW = new BinaryWriter(new MemoryStream(Header)))
+            {
+                BW.BaseStream.Position = 0x08;
+                BW.Write((ushort)MCAFile.NumChannels);
+                BW.Write((ushort)MCAFile.Interleave);
+                BW.Write(MCAFile.Samples);
+                BW.Write(MCAFile.SampleRate);
+                BW.Write(MCAFile.LoopStart);
+                BW.Write(MCAFile.LoopEnd);
+                BW.Write(HeaderSize);
+                BW.Write(MCAFile.StreamSize);
+                BW.Write((float)MCAFile.Samples / MCAFile.SampleRate);
+                BW.Write((ushort)0);
+
+                if (Template.Version == (int)MCAVersion.V_C)
+                {
+                    BW.BaseStream.Position = CoefStart - 4;
+                    BW.Write(StreamOffset);
+                }
+
+                BW.BaseStream.Position = CoefStart;
+
+                for (int ch = 0; ch < MCAFile.NumChannels; ch++)
+                {
+                    for (int i = 0; i < 8; i++)
+                        for (int j = 0; j < 2; j++)
+                            BW.Write(MCAFile.CoefOutput[ch][i][j]);
+
+                    foreach (short Value in GetChannelContext(ChannelData[ch], MCAFile.CoefOutput[ch], MCAFile.LoopStart, MCAFile.LoopEnd))
+                        BW.Write(Value);
+                }
+            }
+
+            MCAFile.Version = Template.Version;
+            MCAFile.HeaderSize = Template.Version == (int)MCAVersion.V_A ? StreamOffset : HeaderSize;
+            MCAFile.Cues = 0;
+            MCAFile.CoefOffset = CoefStart;
+            MCAFile.StreamOffset = StreamOffset;
+            MCAFile.HeaderData = Header;
+
             return MCAFile;
         }
     }

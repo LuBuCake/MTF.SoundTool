@@ -1,0 +1,18 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <RootNamespace>MTF.SoundTool</RootNamespace>
+    <AssemblyName>MTF.SoundTool.Core</AssemblyName>
+    <AssemblyTitle>MT Framework Sound Tool Core</AssemblyTitle>
+    <Description>MT Framework audio formats and codecs.</Description>
+    <Copyright>Copyright © LuBuCake (Wesky) - 2026</Copyright>
+    <Version>1.0.0.10</Version>
+    <LangVersion>7.3</LangVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="MTF.SoundTool.Tests" />
+  </ItemGroup>
+
+</Project>

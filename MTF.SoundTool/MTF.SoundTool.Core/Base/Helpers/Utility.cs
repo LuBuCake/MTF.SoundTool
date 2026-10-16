@@ -12,35 +12,20 @@
     along with MTF Sound Tool. If not, see <https://www.gnu.org/licenses/>6.
 */
 
+using System;
+
 namespace MTF.SoundTool.Base.Helpers
 {
-    public enum SPACVersion
+    public static class Utility
     {
-        LostPlanet = 3,
-        RE5 = 4,
-        RE6 = 13,
-    }
+        public static int Clamp(int Value, int Min, int Max)
+        {
+            return Value < Min ? Min : Value > Max ? Max : Value;
+        }
 
-    public enum FWSEVersion
-    {
-        MTF2 = 2
-    }
-
-    public enum STRQVersion
-    {
-        RE5 = 18,
-        RE6 = 28,
-        REV1 = 1,
-        REV2 = 2,
-        RE0 = 4,
-        UMVC3 = 99,
-        MM11 = 8
-    }
-
-    public enum MCAVersion
-    {
-        V_A = 0x03, // Resident Evil Mercenaries 3D, Super Street Fighter IV 3D
-        V_B = 0x04, // EX Troopers, Ace Attourney 5
-        V_C = 0x05, // Ace Attourney 6, Monster Hunter Generations
+        public static bool IsNewerVersion(Version Current, string Latest)
+        {
+            return Version.TryParse(Latest.Trim(), out Version LatestVersion) && LatestVersion > Current;
+        }
     }
 }

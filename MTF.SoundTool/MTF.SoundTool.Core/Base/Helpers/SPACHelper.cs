@@ -12,26 +12,29 @@
     along with MTF Sound Tool. If not, see <https://www.gnu.org/licenses/>6.
 */
 
-using DevExpress.XtraEditors;
 using MTF.SoundTool.Base.Types;
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Windows.Forms;
 
 namespace MTF.SoundTool.Base.Helpers
 {
     public static class SPACHelper
     {
-        public static bool ValidadeSPACFile(string FilePath, string FileName)
+        public static bool ValidadeSPACFile(string FilePath) => ValidadeSPACFile(FilePath, out _);
+
+        public static bool ValidadeSPACFile(string FilePath, out string Error)
         {
-            using (FileStream FS = new FileStream(FilePath, FileMode.Open))
+            string FileName = Path.GetFileName(FilePath);
+            Error = null;
+
+            using (FileStream FS = new FileStream(FilePath, FileMode.Open, FileAccess.Read))
             {
                 using (BinaryReader BR = new BinaryReader(FS))
                 {
                     if (FS.Length < 8)
                     {
-                        XtraMessageBox.Show($"Error reading {FileName}: The file stream is too short to be a SPC file.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        Error = $"Error reading {FileName}: The file stream is too short to be a SPC file.";
                         return false;
                     }
 
@@ -41,14 +44,14 @@ namespace MTF.SoundTool.Base.Helpers
 
                     if (Format != "SPAC")
                     {
-                        XtraMessageBox.Show($"Error reading {FileName}: Incorrect file format, the header must start with the extension string.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        Error = $"Error reading {FileName}: Incorrect file format, the header must start with the extension string.";
                         return false;
                     }
 
                     int Version = BR.ReadInt32();
                     if (Version != (int)SPACVersion.LostPlanet && Version != (int)SPACVersion.RE5 && Version != (int)SPACVersion.RE6)
                     {
-                        XtraMessageBox.Show($"Error reading {FileName}: Unsupported file version.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        Error = $"Error reading {FileName}: Unsupported file version.";
                         return false;
                     }
 
@@ -57,14 +60,16 @@ namespace MTF.SoundTool.Base.Helpers
             }
         }
 
-        public static SPAC ReadSPAC(string FilePath, string FileName)
+        public static SPAC ReadSPAC(string FilePath)
         {
-            if (!ValidadeSPACFile(FilePath, FileName))
-                return null;
+            string FileName = Path.GetFileName(FilePath);
+
+            if (!ValidadeSPACFile(FilePath, out string Error))
+                throw new MTFFormatException(Error);
 
             try
             {
-                using (FileStream FS = new FileStream(FilePath, FileMode.Open))
+                using (FileStream FS = new FileStream(FilePath, FileMode.Open, FileAccess.Read))
                 {
                     using (BinaryReader BR = new BinaryReader(FS))
                     {
@@ -209,26 +214,8 @@ namespace MTF.SoundTool.Base.Helpers
                                     XSEWFile.Subchunk5Size = 4;
                                     XSEWFile.Subchunk5Version = 1;
 
-                                    XSEWFile.BlockHeaderContentCount = XSEWFile.BlockAlign - XSEWHelper.XSEWBlockHeaderContentByteCount + XSEWHelper.XSEWBlockHeaderContentCount;
-                                    XSEWFile.BlockCount = (int)XSEWFile.Subchunk2Size / XSEWFile.BlockAlign;
-                                    XSEWFile.Samples = (2 * (XSEWFile.BlockAlign - XSEWHelper.XSEWBlockHeaderContentByteCount) + 2) * XSEWFile.BlockCount;
-
-                                    XSEWFile.Subchunk2Data = new int[XSEWFile.BlockCount][];
-
-                                    for (int j = 0; j < XSEWFile.BlockCount; j++)
-                                    {
-                                        XSEWFile.Subchunk2Data[j] = new int[XSEWFile.BlockHeaderContentCount];
-
-                                        for (int k = 0; k < XSEWFile.Subchunk2Data[j].Length; k++)
-                                        {
-                                            if (k < 1)
-                                                XSEWFile.Subchunk2Data[j][k] = BR.ReadByte();
-                                            else if (k < 4)
-                                                XSEWFile.Subchunk2Data[j][k] = BR.ReadInt16();
-                                            else
-                                                XSEWFile.Subchunk2Data[j][k] = BR.ReadByte();
-                                        }
-                                    }
+                                    XSEWHelper.SetBlockLayout(XSEWFile);
+                                    XSEWHelper.ReadBlocks(BR, XSEWFile);
 
                                     SoundStartPosition = BR.BaseStream.Position;
 
@@ -246,10 +233,9 @@ namespace MTF.SoundTool.Base.Helpers
                     }
                 }
             }
-            catch (Exception)
+            catch (Exception Ex)
             {
-                XtraMessageBox.Show($"Error reading {FileName}: File seems to be corrupted, please refer to a valid SPC file when using this tool.", "Ops!", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return null;
+                throw new MTFCorruptedFileException($"Error reading {FileName}: File seems to be corrupted, please refer to a valid SPC file when using this tool.", Ex);
             }
         }
 
@@ -336,27 +322,10 @@ namespace MTF.SoundTool.Base.Helpers
                                 BW.Write(SPACFile.FWSEFiles[i].SoundData);
                                 break;
                             case (int)SPACVersion.RE6:
-
-                                XSEW XSEWFile = SPACFile.XSEWFiles[i];
-
-                                for (int j = 0; j < XSEWFile.BlockCount; j++)
-                                {
-                                    for (int k = 0; k < XSEWFile.BlockHeaderContentCount; k++)
-                                    {
-                                        if (k < 1)
-                                            BW.Write((byte)XSEWFile.Subchunk2Data[j][k]);
-                                        else if (k < 4)
-                                            BW.Write((short)XSEWFile.Subchunk2Data[j][k]);
-                                        else
-                                            BW.Write((byte)XSEWFile.Subchunk2Data[j][k]);
-                                    }
-                                }
-
+                                XSEWHelper.WriteBlocks(BW, SPACFile.XSEWFiles[i]);
                                 break;
                         }
                     }
-
-                    XtraMessageBox.Show("SPC file saved sucessfully!", "Done!", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
             }
         }

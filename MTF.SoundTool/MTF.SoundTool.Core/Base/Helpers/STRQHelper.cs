@@ -14,24 +14,33 @@
 
 using System.Collections.Generic;
 using System.IO;
-using System.Windows.Forms;
+using System.Linq;
 using MTF.SoundTool.Base.Types;
-using DevExpress.XtraEditors;
 using System;
 
 namespace MTF.SoundTool.Base.Helpers
 {
     public static class STRQHelper
     {
-        public static bool ValidadeSTRQFile(string FilePath, string FileName)
+        private static bool HasExtendedEntries(int Version)
         {
-            using (FileStream FS = new FileStream(FilePath, FileMode.Open))
+            return Version == (int)STRQVersion.REV1 || Version == (int)STRQVersion.REV2 || Version == (int)STRQVersion.RE0 || Version == (int)STRQVersion.UMVC3 || Version == (int)STRQVersion.MERC3D || Version == (int)STRQVersion.MHGEN;
+        }
+
+        public static bool ValidadeSTRQFile(string FilePath) => ValidadeSTRQFile(FilePath, out _);
+
+        public static bool ValidadeSTRQFile(string FilePath, out string Error)
+        {
+            string FileName = Path.GetFileName(FilePath);
+            Error = null;
+
+            using (FileStream FS = new FileStream(FilePath, FileMode.Open, FileAccess.Read))
             {
                 using (BinaryReader BR = new BinaryReader(FS))
                 {
                     if (FS.Length < 12)
                     {
-                        XtraMessageBox.Show($"Error reading {FileName}: The file stream is too short to be a STQ file.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        Error = $"Error reading {FileName}: The file stream is too short to be a STQ file.";
                         return false;
                     }
 
@@ -41,21 +50,21 @@ namespace MTF.SoundTool.Base.Helpers
 
                     if (Format != "STRQ" && Format != "STQR")
                     {
-                        XtraMessageBox.Show($"Error reading {FileName}: Incorrect file format, the header must start with the extension string.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        Error = $"Error reading {FileName}: Incorrect file format, the header must start with the extension string.";
                         return false;
                     }
 
                     int Version = BR.ReadInt32();
-                    if (Version != (int)STRQVersion.RE5 && Version != (int)STRQVersion.RE6 && Version != (int)STRQVersion.REV1 && Version != (int)STRQVersion.REV2 && Version != (int)STRQVersion.RE0 && Version != (int)STRQVersion.MM11)
+                    if (Version != (int)STRQVersion.RE5 && Version != (int)STRQVersion.RE6 && Version != (int)STRQVersion.REV1 && Version != (int)STRQVersion.REV2 && Version != (int)STRQVersion.RE0 && Version != (int)STRQVersion.MERC3D)
                     {
-                        XtraMessageBox.Show($"Error reading {FileName}: Unsupported file version, only RESIDENT EVIL 5/6/REV1/REV2/UMVC3 & Mega Man 11 versions are currently supported.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        Error = $"Error reading {FileName}: Unsupported file version, only RESIDENT EVIL 0/5/6/REV1/REV2/The Mercenaries 3D & UMVC3 versions are currently supported.";
                         return false;
                     }
 
                     int Entries = BR.ReadInt32();
                     if (Entries < 1)
                     {
-                        XtraMessageBox.Show($"Error reading {FileName}: This STRQ file doesn't have any entries, consider picking one that has at least one.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        Error = $"Error reading {FileName}: This STRQ file doesn't have any entries, consider picking one that has at least one.";
                         return false;
                     }
 
@@ -64,14 +73,16 @@ namespace MTF.SoundTool.Base.Helpers
             }
         }
 
-        public static STRQ ReadSTRQ(string FilePath, string FileName)
+        public static STRQ ReadSTRQ(string FilePath)
         {
-            if (!ValidadeSTRQFile(FilePath, FileName))
-                return null;
+            string FileName = Path.GetFileName(FilePath);
+
+            if (!ValidadeSTRQFile(FilePath, out string Error))
+                throw new MTFFormatException(Error);
 
             try
             {
-                using (FileStream FS = new FileStream(FilePath, FileMode.Open))
+                using (FileStream FS = new FileStream(FilePath, FileMode.Open, FileAccess.Read))
                 {
                     using (BinaryReader BR = new BinaryReader(FS))
                     {
@@ -90,6 +101,16 @@ namespace MTF.SoundTool.Base.Helpers
                         STRQFile.Entries = BR.ReadInt32();
 
                         long SavePosition = BR.BaseStream.Position;
+
+                        if (STRQFile.Version == (int)STRQVersion.RE0)
+                        {
+                            BR.BaseStream.Position = 0x10;
+                            int EntriesStart = BR.ReadInt32();
+                            int EntriesEnd = BR.ReadInt32();
+
+                            if (EntriesStart == 0x18 && EntriesEnd == 0x18 + STRQFile.Entries * 36)
+                                STRQFile.Version = (int)STRQVersion.MHGEN;
+                        }
 
                         // UMVC3 has the same version as RE0 but must be read differently
                         if (STRQFile.Version == (int) STRQVersion.RE0)
@@ -125,6 +146,10 @@ namespace MTF.SoundTool.Base.Helpers
                             case (int)STRQVersion.UMVC3:
                                 Start = 0x50;
                                 break;
+                            case (int)STRQVersion.MERC3D:
+                            case (int)STRQVersion.MHGEN:
+                                Start = 0x18;
+                                break;
                         }
 
                         int HeaderDataSize = (int)(Start - BR.BaseStream.Position);
@@ -148,10 +173,11 @@ namespace MTF.SoundTool.Base.Helpers
                             Entry.Duration = BR.ReadInt32();
                             Entry.Channels = BR.ReadInt32();
 
-                            if (STRQFile.Version == (int)STRQVersion.REV1 || STRQFile.Version == (int)STRQVersion.REV2 || STRQFile.Version == (int)STRQVersion.RE0 || STRQFile.Version == (int)STRQVersion.UMVC3)
+                            if (HasExtendedEntries(STRQFile.Version))
                             {
                                 Entry.SampleRate = BR.ReadInt32();
-                                Entry.SampleRate = Entry.SampleRate > 0 ? Entry.SampleRate : 48000;
+                                Entry.DefaultSampleRate = Entry.SampleRate <= 0;
+                                Entry.SampleRate = Entry.DefaultSampleRate ? 48000 : Entry.SampleRate;
                             }
                             else
                                 Entry.SampleRate = 48000;
@@ -159,7 +185,7 @@ namespace MTF.SoundTool.Base.Helpers
                             Entry.LoopStart = BR.ReadInt32();
                             Entry.LoopEnd = BR.ReadInt32();
 
-                            if (STRQFile.Version == (int)STRQVersion.REV1 || STRQFile.Version == (int)STRQVersion.REV2 || STRQFile.Version == (int)STRQVersion.RE0 || STRQFile.Version == (int)STRQVersion.UMVC3)
+                            if (HasExtendedEntries(STRQFile.Version))
                             {
                                 Entry.UnknownData1 = BR.ReadInt32();
                                 Entry.UnknownData2 = BR.ReadInt32();
@@ -195,10 +221,9 @@ namespace MTF.SoundTool.Base.Helpers
                     }
                 }
             }
-            catch (Exception)
+            catch (Exception Ex)
             {
-                XtraMessageBox.Show($"Error reading {FileName}: File seems to be corrupted, please refer to a valid STQ file when using this tool.", "Ops!", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return null;
+                throw new MTFCorruptedFileException($"Error reading {FileName}: File seems to be corrupted, please refer to a valid STQ file when using this tool.", Ex);
             }
         }
 
@@ -208,9 +233,9 @@ namespace MTF.SoundTool.Base.Helpers
             {
                 using (BinaryWriter BW = new BinaryWriter(FS))
                 {
-                    BW.Write(STRQFile.Format.ToCharArray());
+                    BW.Write(StringHelper.PathEncoding.GetBytes(STRQFile.Format));
 
-                    if (STRQFile.Version == (int) STRQVersion.UMVC3)
+                    if (STRQFile.Version == (int) STRQVersion.UMVC3 || STRQFile.Version == (int)STRQVersion.MHGEN)
                         BW.Write((int) STRQVersion.RE0);
                     else
                         BW.Write(STRQFile.Version);
@@ -229,13 +254,13 @@ namespace MTF.SoundTool.Base.Helpers
                         BW.Write(STRQFile.STRQEntries[i].Duration);
                         BW.Write(STRQFile.STRQEntries[i].Channels);
 
-                        if (STRQFile.Version == (int)STRQVersion.REV1 || STRQFile.Version == (int)STRQVersion.REV2 || STRQFile.Version == (int)STRQVersion.RE0 || STRQFile.Version == (int)STRQVersion.UMVC3)
-                            BW.Write(STRQFile.STRQEntries[i].SampleRate);
+                        if (HasExtendedEntries(STRQFile.Version))
+                            BW.Write(STRQFile.STRQEntries[i].DefaultSampleRate && STRQFile.STRQEntries[i].SampleRate == 48000 ? 0 : STRQFile.STRQEntries[i].SampleRate);
 
                         BW.Write(STRQFile.STRQEntries[i].LoopStart);
                         BW.Write(STRQFile.STRQEntries[i].LoopEnd);
 
-                        if (STRQFile.Version == (int)STRQVersion.REV1 || STRQFile.Version == (int)STRQVersion.REV2 || STRQFile.Version == (int)STRQVersion.RE0 || STRQFile.Version == (int)STRQVersion.UMVC3)
+                        if (HasExtendedEntries(STRQFile.Version))
                         {
                             BW.Write(STRQFile.STRQEntries[i].UnknownData1);
                             BW.Write(STRQFile.STRQEntries[i].UnknownData2);
@@ -246,13 +271,46 @@ namespace MTF.SoundTool.Base.Helpers
 
                     for (int i = 0; i < STRQFile.Entries; i++)
                     {
-                        BW.Write((STRQFile.STRQEntries[i].Path + STRQFile.STRQEntries[i].Name).ToCharArray());
+                        BW.Write(StringHelper.PathEncoding.GetBytes(STRQFile.STRQEntries[i].Path + STRQFile.STRQEntries[i].Name));
                         BW.Write((byte)0);
                     }
-
-                    XtraMessageBox.Show("STQ file saved sucessfully!", "Done!", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
             }
+        }
+
+        public static bool ApplySoundInfo(STRQ STRQFile, STRQEntry Entry, SoundInfo Info)
+        {
+            bool Changed = Entry.Duration != Info.Samples || Entry.Channels != Info.Channels;
+
+            Entry.Duration = Info.Samples;
+            Entry.Channels = Info.Channels;
+
+            if (HasExtendedEntries(STRQFile.Version) && Info.SampleRate > 0)
+            {
+                Changed |= Entry.SampleRate != Info.SampleRate;
+                Entry.SampleRate = Info.SampleRate;
+            }
+
+            if (Info.HasLoopInfo)
+            {
+                Changed |= Entry.LoopStart != Info.LoopStart || Entry.LoopEnd != Info.LoopEnd;
+                Entry.LoopStart = Info.LoopStart;
+                Entry.LoopEnd = Info.LoopEnd;
+            }
+
+            return Changed;
+        }
+
+        public static string FindSoundFile(STRQEntry Entry, ILookup<string, string> SoundFiles)
+        {
+            List<string> Candidates = SoundFiles[Entry.Name].ToList();
+
+            if (Candidates.Count <= 1)
+                return Candidates.FirstOrDefault();
+
+            string ExpectedPath = (Entry.Path + Entry.Name).Replace('/', '\\');
+
+            return Candidates.FirstOrDefault(x => Path.Combine(Path.GetDirectoryName(x), Path.GetFileNameWithoutExtension(x)).EndsWith(ExpectedPath, StringComparison.OrdinalIgnoreCase));
         }
 
         public static void UpdateEntries(STRQ STRQFile)
@@ -281,7 +339,7 @@ namespace MTF.SoundTool.Base.Helpers
                 if (i >= STRQFile.Entries) 
                     continue;
 
-                TempOffset += FileFullPath.ToCharArray().Length + 1;
+                TempOffset += StringHelper.PathEncoding.GetByteCount(FileFullPath) + 1;
                 STRQFile.STRQEntries[i].FileNamePos = TempOffset;
             }
         }

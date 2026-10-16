@@ -12,12 +12,10 @@
     along with MTF Sound Tool. If not, see <https://www.gnu.org/licenses/>6.
 */
 
-using DevExpress.XtraEditors;
 using MTF.SoundTool.Base.Types;
 using System;
 using System.IO;
 using System.Linq;
-using System.Windows.Forms;
 
 namespace MTF.SoundTool.Base.Helpers
 {
@@ -25,6 +23,7 @@ namespace MTF.SoundTool.Base.Helpers
     {
         public const int XSEWBlockHeaderContentCount = 4;
         public const int XSEWBlockHeaderContentByteCount = 7;
+        public const int XSEWBlockAlign = 70;
 
         public static readonly byte[] XSEWSubchunk1ExtraParams = { 0x80, 0x00, 0x07, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x02, 0x00, 0xFF, 0x00, 0x00, 0x00, 0x00, 0xC0, 0x00, 0x40, 0x00, 0xF0, 0x00, 0x00, 0x00, 0xCC, 0x01, 0x30, 0xFF, 0x88, 0x01, 0x18, 0xFF };
 
@@ -100,18 +99,17 @@ namespace MTF.SoundTool.Base.Helpers
             return BlockHeader;
         }
 
-        private static int[] GenerateBlockData(int[] SoundData, ref int coeff1, ref int coeff2, ref int sample1, ref int sample2, ref int delta, ref int sample_index)
+        private static int[] GenerateBlockNibbles(int[] SoundData, int Count, ref int coeff1, ref int coeff2, ref int sample1, ref int sample2, ref int delta, ref int sample_index)
         {
-            int[] BlockData = new int[63];
+            int[] Nibbles = new int[Count];
 
-            for (int i = 0; i < 63; i++)
+            for (int i = 0; i < Count; i++)
             {
-                int nibble = IMA_MS_SimplifyNibble(SoundData[sample_index], ref sample1, ref sample2, ref coeff1, ref coeff2, ref delta) << 4; sample_index++;
-                nibble |= IMA_MS_SimplifyNibble(SoundData[sample_index], ref sample1, ref sample2, ref coeff1, ref coeff2, ref delta); sample_index++;
-                BlockData[i] = nibble;
+                Nibbles[i] = IMA_MS_SimplifyNibble(SoundData[sample_index], ref sample1, ref sample2, ref coeff1, ref coeff2, ref delta);
+                sample_index++;
             }
 
-            return BlockData;
+            return Nibbles;
         }
 
         private static int IMA_MS_ExpandNibble(byte nibble, int nibble_shift, ref int predictor, ref int sample1, ref int sample2, ref int coeff1, ref int coeff2, ref int delta)
@@ -136,7 +134,9 @@ namespace MTF.SoundTool.Base.Helpers
         private static int IMA_MS_SimplifyNibble(int sample, ref int sample1, ref int sample2, ref int coeff1, ref int coeff2, ref int delta)
         {
             int predictor = (sample1 * coeff1 + sample2 * coeff2) >> 8;
-            int sample_nibble = Utility.Clamp((sample - predictor) / delta, -8, 6);
+            int difference = sample - predictor;
+            int bias = difference >= 0 ? delta / 2 : -delta / 2;
+            int sample_nibble = Utility.Clamp((difference + bias) / delta, -8, 7);
 
             predictor += sample_nibble * delta;
             predictor = Utility.Clamp(predictor, -32768, 32767);
@@ -155,27 +155,41 @@ namespace MTF.SoundTool.Base.Helpers
             return sample_nibble;
         }
 
-        private static int[] DecodeXSEWBlock(int[] XSEWBlock)
+        private static int[] DecodeXSEWBlock(int[] XSEWBlock, int Channels)
         {
-            int BlockSampleCount = XSEWBlock.Length - XSEWBlockHeaderContentCount;
-            int[] result = new int[BlockSampleCount * 2 + 2];
-            int result_index = 0;
+            int HeaderCount = XSEWBlockHeaderContentCount * Channels;
+            int[] result = new int[(XSEWBlock.Length - HeaderCount) * 2 + 2 * Channels];
 
-            int predictor = Utility.Clamp(XSEWBlock[0], 0, 6);
-            int delta = XSEWBlock[1];
-            int sample1 = XSEWBlock[2];
-            int sample2 = XSEWBlock[3];
+            int[] predictor = new int[Channels];
+            int[] delta = new int[Channels];
+            int[] sample1 = new int[Channels];
+            int[] sample2 = new int[Channels];
+            int[] coeff1 = new int[Channels];
+            int[] coeff2 = new int[Channels];
 
-            result[result_index] = sample2; result_index++;
-            result[result_index] = sample1; result_index++;
-
-            int coeff1 = AdaptCoeff1[predictor];
-            int coeff2 = AdaptCoeff2[predictor];
-
-            for (int i = XSEWBlockHeaderContentCount; i < XSEWBlock.Length; i++)
+            for (int c = 0; c < Channels; c++)
             {
-                result[result_index] = IMA_MS_ExpandNibble((byte)XSEWBlock[i], 4, ref predictor, ref sample1, ref sample2, ref coeff1, ref coeff2, ref delta); result_index++;
-                result[result_index] = IMA_MS_ExpandNibble((byte)XSEWBlock[i], 0, ref predictor, ref sample1, ref sample2, ref coeff1, ref coeff2, ref delta); result_index++;
+                predictor[c] = Utility.Clamp(XSEWBlock[c], 0, 6);
+                delta[c] = XSEWBlock[Channels + c];
+                sample1[c] = XSEWBlock[2 * Channels + c];
+                sample2[c] = XSEWBlock[3 * Channels + c];
+                coeff1[c] = AdaptCoeff1[predictor[c]];
+                coeff2[c] = AdaptCoeff2[predictor[c]];
+
+                result[c] = sample2[c];
+                result[Channels + c] = sample1[c];
+            }
+
+            int result_index = 2 * Channels;
+
+            for (int i = HeaderCount; i < XSEWBlock.Length; i++)
+            {
+                for (int shift = 4; shift >= 0; shift -= 4)
+                {
+                    int c = result_index % Channels;
+                    result[result_index] = IMA_MS_ExpandNibble((byte)XSEWBlock[i], shift, ref predictor[c], ref sample1[c], ref sample2[c], ref coeff1[c], ref coeff2[c], ref delta[c]);
+                    result_index++;
+                }
             }
 
             return result;
@@ -183,12 +197,12 @@ namespace MTF.SoundTool.Base.Helpers
 
         private static short[] DecodeXSEW(XSEW XSEWFile)
         {
-            int[] Result = new int[XSEWFile.Samples];
+            int[] Result = new int[XSEWFile.Samples * XSEWFile.NumChannels];
             int ResultIndex = 0;
 
             for (int i = 0; i < XSEWFile.BlockCount; i++)
             {
-                int[] DecodedBlock = DecodeXSEWBlock(XSEWFile.Subchunk2Data[i]);
+                int[] DecodedBlock = DecodeXSEWBlock(XSEWFile.Subchunk2Data[i], XSEWFile.NumChannels);
                 DecodedBlock.CopyTo(Result, ResultIndex);
                 ResultIndex += DecodedBlock.Length;
             }
@@ -198,52 +212,131 @@ namespace MTF.SoundTool.Base.Helpers
 
         private static int[][] EncodeXSEW(WAVE WAVEFile)
         {
-            int[] SoundData = WAVEFile.Subchunk2Data.Select(x => (int)x).ToArray();
-            int BlockQuantity = (int)Math.Ceiling((double)SoundData.Length / (63 * 2 + 2));
-            SoundData = RemapSoundData(SoundData, BlockQuantity * (63 * 2 + 2));
+            int Channels = WAVEFile.NumChannels;
+            int SamplesPerBlock = GetSamplesPerBlock(XSEWBlockAlign * Channels, Channels);
+            int NibbleCount = SamplesPerBlock - 2;
+            int Frames = WAVEFile.Subchunk2Data.Length / Channels;
+            int BlockQuantity = (int)Math.Ceiling((double)Frames / SamplesPerBlock);
+
+            int[][] SoundData = new int[Channels][];
+
+            for (int c = 0; c < Channels; c++)
+                SoundData[c] = RemapSoundData(Enumerable.Range(0, Frames).Select(x => (int)WAVEFile.Subchunk2Data[x * Channels + c]).ToArray(), BlockQuantity * SamplesPerBlock);
 
             int[][][] Encoded = new int[2][][];
             Encoded[0] = new int[BlockQuantity][]; // Block Header
             Encoded[1] = new int[BlockQuantity][]; // Block Data
 
-            int predictor = 0;
-            int delta = 0;
-            int coeff1 = 0;
-            int coeff2 = 0;
-            int sample1 = 0;
-            int sample2 = 0;
-
-            int sample_index = 0;
+            int[] predictor = new int[Channels];
+            int[] delta = new int[Channels];
+            int[] coeff1 = new int[Channels];
+            int[] coeff2 = new int[Channels];
+            int[] sample1 = new int[Channels];
+            int[] sample2 = new int[Channels];
+            int[] sample_index = new int[Channels];
 
             for (int i = 0; i < BlockQuantity; i++)
             {
-                Encoded[0][i] = GenerateBlockHeader(SoundData, ref predictor, ref delta, ref coeff1, ref coeff2, ref sample1, ref sample2, ref sample_index);
-                Encoded[1][i] = GenerateBlockData(SoundData, ref coeff1, ref coeff2, ref sample1, ref sample2, ref delta, ref sample_index);
+                Encoded[0][i] = new int[XSEWBlockHeaderContentCount * Channels];
+                Encoded[1][i] = new int[NibbleCount * Channels / 2];
+                int[][] Nibbles = new int[Channels][];
+
+                for (int c = 0; c < Channels; c++)
+                {
+                    int[] BlockHeader = GenerateBlockHeader(SoundData[c], ref predictor[c], ref delta[c], ref coeff1[c], ref coeff2[c], ref sample1[c], ref sample2[c], ref sample_index[c]);
+
+                    for (int k = 0; k < XSEWBlockHeaderContentCount; k++)
+                        Encoded[0][i][k * Channels + c] = BlockHeader[k];
+
+                    Nibbles[c] = GenerateBlockNibbles(SoundData[c], NibbleCount, ref coeff1[c], ref coeff2[c], ref sample1[c], ref sample2[c], ref delta[c], ref sample_index[c]);
+                }
+
+                for (int n = 0; n < NibbleCount * Channels; n += 2)
+                    Encoded[1][i][n / 2] = Nibbles[n % Channels][n / Channels] << 4 | Nibbles[(n + 1) % Channels][(n + 1) / Channels];
             }
 
             int[][] Result = new int[BlockQuantity][];
 
             for (int i = 0; i < BlockQuantity; i++)
             {
-                Result[i] = new int[63 + XSEWBlockHeaderContentCount];
+                Result[i] = new int[Encoded[0][i].Length + Encoded[1][i].Length];
                 Encoded[0][i].CopyTo(Result[i], 0);
-                Encoded[1][i].CopyTo(Result[i], 4);
+                Encoded[1][i].CopyTo(Result[i], Encoded[0][i].Length);
             }
 
             return Result;
         }
 
-        public static bool ValidadeXSEWFile(string FilePath, string FileName, bool MessageBox = true)
+        public static int GetBlockContentCount(int BlockAlign, int Channels) => BlockAlign - (XSEWBlockHeaderContentByteCount - XSEWBlockHeaderContentCount) * Channels;
+
+        public static int GetSamplesPerBlock(int BlockAlign, int Channels) => (BlockAlign - XSEWBlockHeaderContentByteCount * Channels) * 2 / Channels + 2;
+
+        public static void SetBlockLayout(XSEW XSEWFile)
         {
-            using (FileStream FS = new FileStream(FilePath, FileMode.Open))
+            XSEWFile.BlockHeaderContentCount = GetBlockContentCount(XSEWFile.BlockAlign, XSEWFile.NumChannels);
+            XSEWFile.BlockCount = (int)XSEWFile.Subchunk2Size / XSEWFile.BlockAlign;
+            XSEWFile.Samples = GetSamplesPerBlock(XSEWFile.BlockAlign, XSEWFile.NumChannels) * XSEWFile.BlockCount;
+        }
+
+        public static void ReadBlocks(BinaryReader BR, XSEW XSEWFile)
+        {
+            int Channels = XSEWFile.NumChannels;
+            XSEWFile.Subchunk2Data = new int[XSEWFile.BlockCount][];
+
+            for (int j = 0; j < XSEWFile.BlockCount; j++)
+            {
+                XSEWFile.Subchunk2Data[j] = new int[XSEWFile.BlockHeaderContentCount];
+
+                for (int k = 0; k < XSEWFile.BlockHeaderContentCount; k++)
+                {
+                    if (k < Channels)
+                        XSEWFile.Subchunk2Data[j][k] = BR.ReadByte();
+                    else if (k < XSEWBlockHeaderContentCount * Channels)
+                        XSEWFile.Subchunk2Data[j][k] = BR.ReadInt16();
+                    else
+                        XSEWFile.Subchunk2Data[j][k] = BR.ReadByte();
+                }
+            }
+        }
+
+        public static void WriteBlocks(BinaryWriter BW, XSEW XSEWFile)
+        {
+            int Channels = XSEWFile.NumChannels;
+
+            for (int j = 0; j < XSEWFile.BlockCount; j++)
+            {
+                for (int k = 0; k < XSEWFile.BlockHeaderContentCount; k++)
+                {
+                    if (k < Channels)
+                        BW.Write((byte)XSEWFile.Subchunk2Data[j][k]);
+                    else if (k < XSEWBlockHeaderContentCount * Channels)
+                        BW.Write((short)XSEWFile.Subchunk2Data[j][k]);
+                    else
+                        BW.Write((byte)XSEWFile.Subchunk2Data[j][k]);
+                }
+            }
+        }
+
+        public static bool HasLoop(XSEW XSEWFile) => XSEWFile.Subchunk3Param7 > 0 && XSEWFile.Subchunk3Param12 > 0;
+
+        public static int GetLoopStart(XSEW XSEWFile) => HasLoop(XSEWFile) ? (int)XSEWFile.Subchunk3Param11 : -1;
+
+        public static int GetLoopEnd(XSEW XSEWFile) => HasLoop(XSEWFile) ? (int)XSEWFile.Subchunk3Param12 : -1;
+
+        public static bool ValidadeXSEWFile(string FilePath) => ValidadeXSEWFile(FilePath, out _);
+
+        public static bool ValidadeXSEWFile(string FilePath, out string Error)
+        {
+            string FileName = Path.GetFileName(FilePath);
+            Error = null;
+
+            using (FileStream FS = new FileStream(FilePath, FileMode.Open, FileAccess.Read))
             {
                 using (BinaryReader BR = new BinaryReader(FS))
                 {
                     if (FS.Length < 22)
                     {
-                        if (MessageBox)
-                            XtraMessageBox.Show($"Error reading {FileName}: The file stream is too short to be a XSEW file.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-
+                        Error = $"Error reading {FileName}: The file stream is too short to be a XSEW file.";
                         return false;
                     }
 
@@ -253,18 +346,14 @@ namespace MTF.SoundTool.Base.Helpers
 
                     if (ChunkID != "RIFF")
                     {
-                        if (MessageBox)
-                            XtraMessageBox.Show($"Error reading {FileName}: Incorrect file format, the header must start with the extension string.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-
+                        Error = $"Error reading {FileName}: Incorrect file format, the header must start with the extension string.";
                         return false;
                     }
 
                     uint ChunkSize = BR.ReadUInt32();
                     if (ChunkSize + 8 > FS.Length)
                     {
-                        if (MessageBox)
-                            XtraMessageBox.Show($"Error reading {FileName}: It's total length doesn't match what is registered inside of it.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-
+                        Error = $"Error reading {FileName}: It's total length doesn't match what is registered inside of it.";
                         return false;
                     }
 
@@ -281,9 +370,7 @@ namespace MTF.SoundTool.Base.Helpers
 
                     if (Format != "WAVE" || Subchunck1ID != "fmt " || Subchunk1Size != 50 || AudioFormat != 2)
                     {
-                        if (MessageBox)
-                            XtraMessageBox.Show($"Error reading {FileName}: Incorrect XSEW format, please refer to valid Microsoft ADPCM XSEW file.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-
+                        Error = $"Error reading {FileName}: Incorrect XSEW format, please refer to valid Microsoft ADPCM XSEW file.";
                         return false;
                     }
 
@@ -292,14 +379,16 @@ namespace MTF.SoundTool.Base.Helpers
             }
         }
 
-        public static XSEW ReadXSEW(string FilePath, string FileName, int Index = 0)
+        public static XSEW ReadXSEW(string FilePath, int Index = 0)
         {
-            if (!ValidadeXSEWFile(FilePath, FileName))
-                return null;
+            string FileName = Path.GetFileName(FilePath);
+
+            if (!ValidadeXSEWFile(FilePath, out string Error))
+                throw new MTFFormatException(Error);
 
             try
             {
-                using (FileStream FS = new FileStream(FilePath, FileMode.Open))
+                using (FileStream FS = new FileStream(FilePath, FileMode.Open, FileAccess.Read))
                 {
                     using (BinaryReader BR = new BinaryReader(FS))
                     {
@@ -332,26 +421,8 @@ namespace MTF.SoundTool.Base.Helpers
 
                         XSEWFile.Subchunk2Size = BR.ReadUInt32();
 
-                        XSEWFile.BlockHeaderContentCount = XSEWFile.BlockAlign - XSEWBlockHeaderContentByteCount + XSEWBlockHeaderContentCount;
-                        XSEWFile.BlockCount = (int)XSEWFile.Subchunk2Size / XSEWFile.BlockAlign;
-                        XSEWFile.Samples = (2 * (XSEWFile.BlockAlign - XSEWBlockHeaderContentByteCount) + 2) * XSEWFile.BlockCount;
-
-                        XSEWFile.Subchunk2Data = new int[XSEWFile.BlockCount][];
-
-                        for (int j = 0; j < XSEWFile.BlockCount; j++)
-                        {
-                            XSEWFile.Subchunk2Data[j] = new int[XSEWFile.BlockHeaderContentCount];
-
-                            for (int k = 0; k < XSEWFile.BlockHeaderContentCount; k++)
-                            {
-                                if (k < 1)
-                                    XSEWFile.Subchunk2Data[j][k] = BR.ReadByte();
-                                else if (k < 4)
-                                    XSEWFile.Subchunk2Data[j][k] = BR.ReadInt16();
-                                else
-                                    XSEWFile.Subchunk2Data[j][k] = BR.ReadByte();
-                            }
-                        }
+                        SetBlockLayout(XSEWFile);
+                        ReadBlocks(BR, XSEWFile);
 
                         for (int j = 0; j < 4; j++)
                             XSEWFile.Subchunk3ID += (char)BR.ReadByte();
@@ -404,14 +475,13 @@ namespace MTF.SoundTool.Base.Helpers
                     }
                 }
             }
-            catch (Exception)
+            catch (Exception Ex)
             {
-                XtraMessageBox.Show($"Error reading {FileName}: File seems to be corrupted, please refer to a valid XSEW file when using this tool.", "Ops!", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return null;
+                throw new MTFCorruptedFileException($"Error reading {FileName}: File seems to be corrupted, please refer to a valid XSEW file when using this tool.", Ex);
             }
         }
 
-        public static void WriteXSEW(string FilePath, XSEW XSEWFile, bool MessageBox = true)
+        public static void WriteXSEW(string FilePath, XSEW XSEWFile)
         {
             using (FileStream FS = new FileStream(FilePath, FileMode.Create))
             {
@@ -436,18 +506,7 @@ namespace MTF.SoundTool.Base.Helpers
                     BW.Write(XSEWFile.Subchunk2ID.ToCharArray());
                     BW.Write(XSEWFile.Subchunk2Size);
 
-                    for (int j = 0; j < XSEWFile.BlockCount; j++)
-                    {
-                        for (int k = 0; k < XSEWFile.BlockHeaderContentCount; k++)
-                        {
-                            if (k < 1)
-                                BW.Write((byte)XSEWFile.Subchunk2Data[j][k]);
-                            else if (k < 4)
-                                BW.Write((short)XSEWFile.Subchunk2Data[j][k]);
-                            else
-                                BW.Write((byte)XSEWFile.Subchunk2Data[j][k]);
-                        }
-                    }
+                    WriteBlocks(BW, XSEWFile);
 
                     BW.Write(XSEWFile.Subchunk3ID.ToCharArray());
                     BW.Write(XSEWFile.Subchunk3Size);
@@ -479,9 +538,6 @@ namespace MTF.SoundTool.Base.Helpers
                     BW.Write(XSEWFile.Subchunk5ID.ToCharArray());
                     BW.Write(XSEWFile.Subchunk5Size);
                     BW.Write(XSEWFile.Subchunk5Version);
-
-                    if (MessageBox)
-                        XtraMessageBox.Show("XSEW file written sucessfully!", "Done!", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
             }
         }
@@ -496,15 +552,15 @@ namespace MTF.SoundTool.Base.Helpers
             WAVEFile.Subchunk1ID = "fmt ";
             WAVEFile.Subchunk1Size = 16;
             WAVEFile.AudioFormat = 1;
-            WAVEFile.NumChannels = 1;
-            WAVEFile.SampleRate = 48000;
+            WAVEFile.NumChannels = XSEWFile.NumChannels;
+            WAVEFile.SampleRate = XSEWFile.SampleRate > 0 ? XSEWFile.SampleRate : 48000;
             WAVEFile.BitsPerSample = 16;
 
             WAVEFile.ByteRate = WAVEFile.SampleRate * WAVEFile.NumChannels * WAVEFile.BitsPerSample / 8;
             WAVEFile.BlockAlign = (ushort)(WAVEFile.NumChannels * WAVEFile.BitsPerSample / 8);
 
             WAVEFile.Subchunk2ID = "data";
-            WAVEFile.Subchunk2Size = (uint)XSEWFile.Samples * 2;
+            WAVEFile.Subchunk2Size = (uint)(XSEWFile.Samples * XSEWFile.NumChannels * 2);
             WAVEFile.Subchunk2Data = DecodeXSEW(XSEWFile);
 
             WAVEFile.ChunkSize = 4 + 8 + WAVEFile.Subchunk1Size + 8 + WAVEFile.Subchunk2Size;
@@ -512,7 +568,7 @@ namespace MTF.SoundTool.Base.Helpers
             return WAVEFile;
         }
 
-        public static XSEW ConvertToXSEW(WAVE WAVEFile, int Index = 0)
+        public static XSEW ConvertToXSEW(WAVE WAVEFile, int Index = 0, int LoopStart = -1, int LoopEnd = -1)
         {
             XSEW XSEWFile = new XSEW(Index);
 
@@ -524,9 +580,9 @@ namespace MTF.SoundTool.Base.Helpers
             XSEWFile.Subchunk1ID = "fmt ";
             XSEWFile.Subchunk1Size = 50;
             XSEWFile.AudioFormat = 2;
-            XSEWFile.NumChannels = 1;
+            XSEWFile.NumChannels = WAVEFile.NumChannels;
             XSEWFile.SampleRate = WAVEFile.SampleRate;
-            XSEWFile.BlockAlign = 70;
+            XSEWFile.BlockAlign = (ushort)(XSEWBlockAlign * XSEWFile.NumChannels);
             XSEWFile.BitsPerSample = 4;
             XSEWFile.ExtraParamSize = 32;
             XSEWFile.ExtraParams = XSEWSubchunk1ExtraParams;
@@ -541,7 +597,7 @@ namespace MTF.SoundTool.Base.Helpers
             XSEWFile.Subchunk3Size = 60;
             XSEWFile.Subchunk3Param1 = 0;
             XSEWFile.Subchunk3Param2 = 0;
-            XSEWFile.Subchunk3Samples = 0;
+            XSEWFile.Subchunk3Samples = XSEWFile.SampleRate > 0 ? 1000000000 / XSEWFile.SampleRate : 0;
             XSEWFile.Subchunk3Param3 = 60;
             XSEWFile.Subchunk3Param4 = 0;
             XSEWFile.Subchunk3Param5 = 0;
@@ -572,9 +628,17 @@ namespace MTF.SoundTool.Base.Helpers
 
             XSEWFile.ChunkSize = 4 + 8 + XSEWFile.Subchunk1Size + 8 + XSEWFile.Subchunk2Size + 8 + XSEWFile.Subchunk3Size;
 
-            XSEWFile.BlockHeaderContentCount = XSEWFile.BlockAlign - XSEWBlockHeaderContentByteCount + XSEWBlockHeaderContentCount;
-            XSEWFile.BlockCount = (int)XSEWFile.Subchunk2Size / XSEWFile.BlockAlign;
-            XSEWFile.Samples = (2 * (XSEWFile.BlockAlign - XSEWBlockHeaderContentByteCount) + 2) * XSEWFile.BlockCount;
+            SetBlockLayout(XSEWFile);
+
+            int Frames = WAVEFile.Subchunk2Data.Length / WAVEFile.NumChannels;
+            LoopEnd = Math.Min(LoopEnd, Frames - 1);
+
+            if (LoopStart >= 0 && LoopEnd > LoopStart)
+            {
+                XSEWFile.Subchunk3Param11 = (uint)LoopStart;
+                XSEWFile.Subchunk3Param12 = (uint)LoopEnd;
+            }
+
             XSEWFile.DurationSpan = TimeSpan.FromSeconds((double)XSEWFile.Samples / XSEWFile.SampleRate);
             XSEWFile.ExpectedFileName = $"{XSEWFile.Index}.xsew";
             XSEWFile.DisplayFormat = "XSEW";

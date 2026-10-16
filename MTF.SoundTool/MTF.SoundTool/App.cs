@@ -13,8 +13,14 @@
 */
 
 using DevExpress.LookAndFeel;
+using DevExpress.Utils.CommonDialogs;
 using DevExpress.Security;
+using DevExpress.Utils.Svg;
 using DevExpress.XtraEditors;
+using DevExpress.XtraEditors.Controls;
+using DevExpress.XtraEditors.Repository;
+using DevExpress.XtraGrid;
+using DevExpress.XtraGrid.Views.Grid;
 using DevExpress.XtraGrid.Views.Base;
 using MTF.SoundTool.Base.Helpers;
 using MTF.SoundTool.Base.Types;
@@ -25,9 +31,8 @@ using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
-using System.Media;
-using System.Net;
 using System.Reflection;
+using System.Text;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
@@ -35,41 +40,219 @@ namespace MTF.SoundTool
 {
     public partial class App : XtraForm
     {
-        private SoundPlayer AppSoundPlayer { get; set; }
+        private static string ApplicationDirectory => AppDomain.CurrentDomain.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        private static string SettingsPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MTF.SoundTool", "settings.json");
+
+        private AppSettings Settings { get; set; }
+        private WavePlayer Player { get; } = new WavePlayer();
+        private System.Windows.Forms.Timer PlaybackTimer { get; } = new System.Windows.Forms.Timer { Interval = 100 };
+        private RepositoryItemButtonEdit PauseSPACButtonEdit { get; set; }
+        private RepositoryItemButtonEdit PauseSoundFileButton { get; set; }
         private SPAC SPACFile { get; set; }
         private STRQ STRQFile { get; set; }
         private List<SCGI> ToConvertFiles { get; set; }
 
         public App() => InitializeComponent();
 
+        private const string PauseImage = "<?xml version='1.0' encoding='UTF-8'?><svg x=\"0px\" y=\"0px\" viewBox=\"0 0 32 32\" version=\"1.1\" xmlns=\"http://www.w3.org/2000/svg\"><style type=\"text/css\">.Blue{fill:#1177D7;}</style><path d=\"M8,5c0-0.6,0.4-1,1-1h4c0.6,0,1,0.4,1,1v22c0,0.6-0.4,1-1,1H9c-0.6,0-1-0.4-1-1V5z M18,5c0-0.6,0.4-1,1-1h4c0.6,0,1,0.4,1,1v22c0,0.6-0.4,1-1,1h-4c-0.6,0-1-0.4-1-1V5z\" class=\"Blue\" /></svg>";
+
+        private static RepositoryItemButtonEdit CreatePauseButton(GridControl Grid, EventHandler Click)
+        {
+            RepositoryItemButtonEdit PauseButton = new RepositoryItemButtonEdit();
+            PauseButton.AutoHeight = false;
+            PauseButton.TextEditStyle = TextEditStyles.HideTextEditor;
+            PauseButton.Buttons.Clear();
+
+            EditorButton Button = new EditorButton(ButtonPredefines.Glyph);
+            Button.ToolTip = "Pause";
+            Button.ImageOptions.SvgImage = SvgImage.FromStream(new MemoryStream(Encoding.UTF8.GetBytes(PauseImage)));
+            Button.ImageOptions.SvgImageSize = new System.Drawing.Size(12, 12);
+
+            PauseButton.Buttons.Add(Button);
+            PauseButton.Click += Click;
+            Grid.RepositoryItems.Add(PauseButton);
+
+            return PauseButton;
+        }
+
+        private bool IsPlaying(object Source)
+        {
+            return Source != null && Source == Player.Source && Player.IsActive && !Player.IsPaused;
+        }
+
+        private void RefreshPlayButtons()
+        {
+            SPACDataGridView.LayoutChanged();
+            SoundGridView.LayoutChanged();
+        }
+
+        private void TogglePlayback(object Source, Func<WAVE> CreateWAVE)
+        {
+            if (Source == null)
+                return;
+
+            if (Source == Player.Source && Player.IsActive)
+            {
+                if (Player.IsPaused)
+                    Player.Resume();
+                else
+                    Player.Pause();
+            }
+            else
+                Player.Play(CreateWAVE(), Source);
+
+            PlaybackTimer.Enabled = Player.IsActive;
+            RefreshPlayButtons();
+        }
+
+        private void StopPlayback()
+        {
+            Player.Stop();
+            PlaybackTimer.Enabled = false;
+            RefreshPlayButtons();
+        }
+
+        private void PlaybackTimer_Tick(object sender, EventArgs e)
+        {
+            if (Player.IsFinished)
+                StopPlayback();
+        }
+
+        private void PlayGrid_CustomRowCellEdit(object sender, CustomRowCellEditEventArgs e)
+        {
+            GridView View = (GridView)sender;
+
+            if (!IsPlaying(View.GetRow(e.RowHandle)))
+                return;
+
+            if (e.Column == SPCPlaySoundColumn)
+                e.RepositoryItem = PauseSPACButtonEdit;
+            else if (e.Column == SoundPlayColumn)
+                e.RepositoryItem = PauseSoundFileButton;
+        }
+
+        private async Task<bool> RunBatch(string Caption, int Total, Action<int> Work)
+        {
+            string BaseTitle = Text;
+            bool Running = true;
+            Exception Failure = null;
+
+            IProgress<int> Progress = new Progress<int>(Done =>
+            {
+                if (Running)
+                    Text = $"{BaseTitle} - {Caption} {Done}/{Total}";
+            });
+
+            Enabled = false;
+            UseWaitCursor = true;
+
+            try
+            {
+                await Task.Run(() =>
+                {
+                    for (int i = 0; i < Total; i++)
+                    {
+                        Work(i);
+                        Progress.Report(i + 1);
+                    }
+                });
+            }
+            catch (Exception Ex)
+            {
+                Failure = Ex;
+            }
+            finally
+            {
+                Running = false;
+                Text = BaseTitle;
+                UseWaitCursor = false;
+                Enabled = true;
+            }
+
+            if (Failure == null)
+                return true;
+
+            XtraMessageBox.Show(Failure.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return false;
+        }
+
+        private XtraFolderBrowserDialog CreateFolderDialog(string Title)
+        {
+            XtraFolderBrowserDialog Dialog = new XtraFolderBrowserDialog();
+            Dialog.DialogStyle = FolderBrowserDialogStyle.Wide;
+            Dialog.Title = Title;
+            Dialog.Description = Title;
+            Dialog.ShowNewFolderButton = true;
+
+            return Dialog;
+        }
+
+        private bool ShowFolderDialog(XtraFolderBrowserDialog Dialog)
+        {
+            if (Directory.Exists(Settings.LastFolder))
+                Dialog.SelectedPath = Settings.LastFolder;
+
+            if (Dialog.ShowDialog(this) != DialogResult.OK)
+                return false;
+
+            Settings.LastFolder = Dialog.SelectedPath;
+            SaveSettings();
+
+            return true;
+        }
+
+        private T ReadFile<T>(Func<T> Reader) where T : class
+        {
+            try
+            {
+                return Reader();
+            }
+            catch (MTFCorruptedFileException Ex)
+            {
+                XtraMessageBox.Show(Ex.Message, "Ops!", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return null;
+            }
+            catch (MTFFormatException Ex)
+            {
+                XtraMessageBox.Show(Ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return null;
+            }
+        }
+
+        private static AppSettings LoadSettings()
+        {
+            AppSettings Settings = new AppSettings();
+
+            try
+            {
+                if (File.Exists(SettingsPath))
+                    Settings = Serializer.DeserializeAppSettings(Serializer.ReadDataFile(SettingsPath)) ?? new AppSettings();
+                else if (File.Exists(ApplicationDirectory + "/MTFSoundTool.exe.config") && File.ReadAllText(ApplicationDirectory + "/MTFSoundTool.exe.config").Contains(AppSettings.LightPalette))
+                    Settings.Palette = AppSettings.LightPalette;
+            }
+            catch (Exception) { }
+
+            if (Settings.Palette != AppSettings.DarkPalette && Settings.Palette != AppSettings.LightPalette)
+                Settings.Palette = AppSettings.DarkPalette;
+
+            return Settings;
+        }
+
+        private void SaveSettings()
+        {
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(SettingsPath));
+                Serializer.WriteDataFile(SettingsPath, Serializer.SerializeAppSettings(Settings));
+            }
+            catch (Exception) { }
+        }
+
         private async void App_Load(object sender, EventArgs e)
         {
-            string AppDir = Directory.GetCurrentDirectory();
-            string ConfigDir = AppDir + "/MTFSoundTool.exe.config";
-            string UpdaterConfigDir = AppDir + "/Updater.exe.config";
-
-            if (File.Exists(ConfigDir))
-            {
-                string Config = File.ReadAllText(ConfigDir);
-
-                if (Config.Contains("VS Dark"))
-                    ThemeRadioGroup.EditValue = "VS Dark";
-                else if (Config.Contains("VS Light"))
-                    ThemeRadioGroup.EditValue = "VS Light";
-            }
-
-            if (File.Exists(UpdaterConfigDir))
-            {
-                string UpdaterConfig = File.ReadAllText(UpdaterConfigDir);
-                string Value = ThemeRadioGroup.EditValue.ToString();
-
-                if (UpdaterConfig.Contains("VS Dark") && Value == "VS Light")
-                    UpdaterConfig = UpdaterConfig.Replace("VS Dark", Value);
-                else if (UpdaterConfig.Contains("VS Light") && Value == "VS Dark")
-                    UpdaterConfig = UpdaterConfig.Replace("VS Light", Value);
-
-                File.WriteAllText(UpdaterConfigDir, UpdaterConfig);
-            }
+            Settings = LoadSettings();
+            ThemeRadioGroup.EditValue = Settings.Palette;
+            UserLookAndFeel.Default.SetSkinStyle(UserLookAndFeel.Default.ActiveSkinName, Settings.Palette);
 
             FormBorderStyle = FormBorderStyle.FixedSingle;
 
@@ -89,12 +272,15 @@ namespace MTF.SoundTool
             OpenSTRQFileButton.Enabled = false;
             SaveSTRQFileButton.Enabled = false;
             CloseSTRQFileButton.Enabled = false;
+            SyncSTRQAudioButton.Enabled = false;
 
             SoundConversionTextEdit.Text = "No sound file loaded.";
             OpenFilesButton.Enabled = false;
             ClearFilesButton.Enabled = false;
             SaveFilesButton.Enabled = false;
             ConversionTypeComboBox.Enabled = false;
+            SampleRateComboBox.Enabled = false;
+            ChannelsComboBox.Enabled = false;
 
             bool UpdateAllowed = await CheckForToolUpdate();
 
@@ -114,7 +300,7 @@ namespace MTF.SoundTool
                     return true;
             }
 
-            bool HasConnection = await Task.Run(() => Utility.TestConnection("8.8.8.8"));
+            bool HasConnection = await WebHelper.TestConnection("https://raw.githubusercontent.com/LuBuCake/MTF.SoundTool/main/MTF.SoundTool/MTF.SoundTool.Versioning/MTF.SoundTool/latest.txt");
 
             if (!HasConnection)
             {
@@ -123,54 +309,50 @@ namespace MTF.SoundTool
 
             Text = "MT Framework - Sound Tool - Checking Tool Version";
 
-            using (WebClient GitHubChecker = new WebClient())
+            try
             {
-                try
+                string LatestVerion = await WebHelper.DownloadString("https://raw.githubusercontent.com/LuBuCake/MTF.SoundTool/main/MTF.SoundTool/MTF.SoundTool.Versioning/MTF.SoundTool/latest.txt");
+
+                Assembly CurApp = Assembly.GetExecutingAssembly();
+                AssemblyName CurName = new AssemblyName(CurApp.FullName);
+
+                Version Current = CurName.Version;
+
+                if (!Utility.IsNewerVersion(Current, LatestVerion))
+                    return false;
+
+                if (XtraMessageBox.Show("A new version is available. Would you like to update it now?", "Info", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
                 {
-                    string LatestVerion = await Task.Run(() => GitHubChecker.DownloadString("https://raw.githubusercontent.com/LuBuCake/MTF.SoundTool/main/MTF.SoundTool/MTF.SoundTool.Versioning/MTF.SoundTool/latest.txt"));
+                    string AppDirectory = ApplicationDirectory;
+                    string UpdaterDirectory = AppDirectory + "/updater/";
 
-                    Assembly CurApp = Assembly.GetExecutingAssembly();
-                    AssemblyName CurName = new AssemblyName(CurApp.FullName);
+                    if (!Directory.Exists(UpdaterDirectory))
+                        Directory.CreateDirectory(UpdaterDirectory);
 
-                    int Current = int.Parse(CurName.Version.ToString().Replace(".", ""));
-                    int Latest = int.Parse(LatestVerion.Replace(".", ""));
-
-                    if (Current >= Latest)
-                        return false;
-
-                    if (XtraMessageBox.Show("A new version is available. Would you like to update it now?", "Info", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+                    AppVersion _version = new AppVersion()
                     {
-                        string AppDirectory = Directory.GetCurrentDirectory();
-                        string UpdaterDirectory = AppDirectory + "/updater/";
+                        FileRoute = "https://raw.githubusercontent.com/LuBuCake/MTF.SoundTool/main/MTF.SoundTool/MTF.SoundTool.Versioning/MTF.SoundTool/latest.zip",
+                    };
 
-                        if (!Directory.Exists(UpdaterDirectory))
-                            Directory.CreateDirectory(UpdaterDirectory);
+                    Serializer.WriteDataFile(UpdaterDirectory + "updateapp.json", Serializer.SerializeAppVersion(_version));
 
-                        AppVersion _version = new AppVersion()
-                        {
-                            FileRoute = "https://raw.githubusercontent.com/LuBuCake/MTF.SoundTool/main/MTF.SoundTool/MTF.SoundTool.Versioning/MTF.SoundTool/latest.zip",
-                        };
+                    Process.Start(AppDirectory + "/Updater.exe");
+                    Application.Exit();
 
-                        Serializer.WriteDataFile(UpdaterDirectory + "updateapp.json", Serializer.SerializeAppVersion(_version));
-
-                        Process.Start(AppDirectory + "/Updater.exe");
-                        Application.Exit();
-
-                        return true;
-                    }
-
-                    return false;
+                    return true;
                 }
-                catch (Exception)
-                {
-                    return false;
-                }
+
+                return false;
+            }
+            catch (Exception)
+            {
+                return false;
             }
         }
 
         private async Task<bool> CheckForUpdaterUpdate()
         {
-            bool HasConnection = await Task.Run(() => Utility.TestConnection("8.8.8.8"));
+            bool HasConnection = await WebHelper.TestConnection("https://raw.githubusercontent.com/LuBuCake/MTF.SoundTool/main/MTF.SoundTool/MTF.SoundTool.Versioning/MTF.SoundTool.Updater/latest.txt");
 
             if (!HasConnection)
             {
@@ -179,64 +361,52 @@ namespace MTF.SoundTool
 
             Text = "MT Framework - Sound Tool - Checking Updater Version";
 
-            using (WebClient GitHubChecker = new WebClient())
+            try
             {
-                try
-                {
-                    string LatestVerion = await Task.Run(() => GitHubChecker.DownloadString("https://raw.githubusercontent.com/LuBuCake/MTF.SoundTool/main/MTF.SoundTool/MTF.SoundTool.Versioning/MTF.SoundTool.Updater/latest.txt"));
-                    string FilePath = Directory.GetCurrentDirectory() + "/updater.exe";
+                string LatestVerion = await WebHelper.DownloadString("https://raw.githubusercontent.com/LuBuCake/MTF.SoundTool/main/MTF.SoundTool/MTF.SoundTool.Versioning/MTF.SoundTool.Updater/latest.txt");
+                string FilePath = ApplicationDirectory + "/updater.exe";
 
-                    AssemblyName CurName = new AssemblyName();
+                Version Current = File.Exists(FilePath) ? AssemblyName.GetAssemblyName(FilePath).Version : new Version(0, 0, 0, 0);
 
-                    bool FileExists = File.Exists(FilePath);
-
-                    if (FileExists)
-                    {
-                        Assembly CurApp = Assembly.Load(File.ReadAllBytes(FilePath));
-                        CurName = new AssemblyName(CurApp.FullName);
-                    }
-
-                    int Current = int.Parse(FileExists ? CurName.Version.ToString().Replace(".", "") : "0");
-                    int Latest = int.Parse(LatestVerion.Replace(".", ""));
-
-                    if (Current >= Latest)
-                        return false;
-
-                    string AppDirectory = Directory.GetCurrentDirectory();
-                    string UpdaterDirectory = AppDirectory + "/updater/";
-
-                    if (!Directory.Exists(UpdaterDirectory))
-                        Directory.CreateDirectory(UpdaterDirectory);
-
-                    GitHubChecker.DownloadProgressChanged += ReportUpdaterDownloadProgress;
-                    GitHubChecker.DownloadFileCompleted += UpdaterDownloadFinished;
-                    GitHubChecker.DownloadFileAsync(new Uri("https://raw.githubusercontent.com/LuBuCake/MTF.SoundTool/main/MTF.SoundTool/MTF.SoundTool.Versioning/MTF.SoundTool.Updater/latest.zip"), UpdaterDirectory + "latest.zip");
-
-                    return true;
-                }
-                catch (Exception)
-                {
+                if (!Utility.IsNewerVersion(Current, LatestVerion))
                     return false;
-                }
+
+                string AppDirectory = ApplicationDirectory;
+                string UpdaterDirectory = AppDirectory + "/updater/";
+
+                if (!Directory.Exists(UpdaterDirectory))
+                    Directory.CreateDirectory(UpdaterDirectory);
+
+                DownloadUpdater(UpdaterDirectory + "latest.zip");
+
+                return true;
+            }
+            catch (Exception)
+            {
+                return false;
             }
         }
 
-        private void ReportUpdaterDownloadProgress(object sender, DownloadProgressChangedEventArgs e)
+        private async void DownloadUpdater(string ZipPath)
         {
-            Text = $"MT Framework - Sound Tool - Downloading Updater {e.ProgressPercentage}%";
-        }
+            try
+            {
+                await WebHelper.DownloadFile("https://raw.githubusercontent.com/LuBuCake/MTF.SoundTool/main/MTF.SoundTool/MTF.SoundTool.Versioning/MTF.SoundTool.Updater/latest.zip", ZipPath, new Progress<int>(Percentage => Text = $"MT Framework - Sound Tool - Downloading Updater {Percentage}%"));
 
-        private async void UpdaterDownloadFinished(object sender, AsyncCompletedEventArgs e)
-        {
-            Text = "MT Framework - Sound Tool - Extracting Updater";
-            await ExtractLatestPackage();
-            await CheckForToolUpdate(true);
+                Text = "MT Framework - Sound Tool - Extracting Updater";
+                await ExtractLatestPackage();
+                await CheckForToolUpdate(true);
+            }
+            catch (Exception)
+            {
+            }
+
             SetupControls();
         }
 
         private async Task ExtractLatestPackage()
         {
-            string AppDirectory = Directory.GetCurrentDirectory() + Path.DirectorySeparatorChar;
+            string AppDirectory = ApplicationDirectory + Path.DirectorySeparatorChar;
             string ZipPath = AppDirectory + "/updater/latest.zip";
 
             using (ZipArchive archive = ZipFile.OpenRead(ZipPath))
@@ -244,6 +414,9 @@ namespace MTF.SoundTool
                 foreach (ZipArchiveEntry entry in archive.Entries)
                 {
                     string destinationPath = Path.GetFullPath(Path.Combine(AppDirectory, entry.FullName));
+
+                    if (!destinationPath.StartsWith(AppDirectory, StringComparison.OrdinalIgnoreCase))
+                        continue;
 
                     if (destinationPath.EndsWith(Path.DirectorySeparatorChar.ToString()))
                     {
@@ -289,9 +462,13 @@ namespace MTF.SoundTool
             OpenSTRQFileButton.Click += OpenSTRQFile_Click;
             SaveSTRQFileButton.Click += SaveSTRQFile_Click;
             CloseSTRQFileButton.Click += CloseSTRQFile_Click;
+            SyncSTRQAudioButton.Click += SyncSTRQAudio_Click;
             STRQGridView.CellValueChanged += STRQGrid_CellValueChanged;
 
             OpenFilesButton.Click += LoadFiles_Click;
+            SoundDataGridControl.AllowDrop = true;
+            SoundDataGridControl.DragEnter += SoundGrid_DragEnter;
+            SoundDataGridControl.DragDrop += SoundGrid_DragDrop;
             ClearFilesButton.Click += ClearFiles_Click;
             SaveFilesButton.Click += SaveFiles_Click;
             PlaySoundFileButton.Click += PlaySoundFile_Click;
@@ -303,6 +480,20 @@ namespace MTF.SoundTool
             ConversionTypeComboBox.Properties.Items.Add(new ListItem("Save as: XSEW", "XSEW"));
             ConversionTypeComboBox.Properties.Items.Add(new ListItem("Save as: MADP", "MCA"));
             ConversionTypeComboBox.SelectedIndex = 0;
+
+            SampleRateComboBox.SelectedIndexChanged += ConversionType_IndexChanged;
+            SampleRateComboBox.Properties.Items.Add(new ListItem("Same rate", 0));
+
+            foreach (int SampleRate in new[] { 22050, 24000, 32000, 44100, 48000 })
+                SampleRateComboBox.Properties.Items.Add(new ListItem($"{SampleRate} Hz", SampleRate));
+
+            SampleRateComboBox.SelectedIndex = 0;
+
+            ChannelsComboBox.SelectedIndexChanged += ConversionType_IndexChanged;
+            ChannelsComboBox.Properties.Items.Add(new ListItem("Same ch.", 0));
+            ChannelsComboBox.Properties.Items.Add(new ListItem("Mono", 1));
+            ChannelsComboBox.Properties.Items.Add(new ListItem("Stereo", 2));
+            ChannelsComboBox.SelectedIndex = 0;
 
             new GridSelector(STRQGridView);
 
@@ -322,13 +513,21 @@ namespace MTF.SoundTool
             OpenSTRQFileButton.Enabled = true;
             SaveSTRQFileButton.Enabled = true;
             CloseSTRQFileButton.Enabled = true;
+            SyncSTRQAudioButton.Enabled = true;
 
             OpenFilesButton.Enabled = true;
             ClearFilesButton.Enabled = true;
             SaveFilesButton.Enabled = true;
             ConversionTypeComboBox.Enabled = true;
+            SampleRateComboBox.Enabled = true;
+            ChannelsComboBox.Enabled = true;
 
-            AppSoundPlayer = new SoundPlayer();
+            PauseSPACButtonEdit = CreatePauseButton(SPACDataGridControl, PlaySPACSound_Click);
+            PauseSoundFileButton = CreatePauseButton(SoundDataGridControl, PlaySoundFile_Click);
+            SPACDataGridView.CustomRowCellEdit += PlayGrid_CustomRowCellEdit;
+            SoundGridView.CustomRowCellEdit += PlayGrid_CustomRowCellEdit;
+            PlaybackTimer.Tick += PlaybackTimer_Tick;
+            FormClosed += (sender, e) => Player.Dispose();
 
             ChangePageControl(null, null);
         }
@@ -352,12 +551,15 @@ namespace MTF.SoundTool
                     OpenSTRQFileButton.Visible = false;
                     SaveSTRQFileButton.Visible = false;
                     CloseSTRQFileButton.Visible = false;
+                    SyncSTRQAudioButton.Visible = false;
 
                     SoundConversionTextEdit.Visible = false;
                     OpenFilesButton.Visible = false;
                     ClearFilesButton.Visible = false;
                     SaveFilesButton.Visible = false;
                     ConversionTypeComboBox.Visible = false;
+                    SampleRateComboBox.Visible = false;
+                    ChannelsComboBox.Visible = false;
                     break;
                 case "STQREditorTab":
                     SPACFileNameTextEdit.Visible = false;
@@ -372,12 +574,15 @@ namespace MTF.SoundTool
                     OpenSTRQFileButton.Visible = true;
                     SaveSTRQFileButton.Visible = true;
                     CloseSTRQFileButton.Visible = true;
+                    SyncSTRQAudioButton.Visible = true;
 
                     SoundConversionTextEdit.Visible = false;
                     OpenFilesButton.Visible = false;
                     ClearFilesButton.Visible = false;
                     SaveFilesButton.Visible = false;
                     ConversionTypeComboBox.Visible = false;
+                    SampleRateComboBox.Visible = false;
+                    ChannelsComboBox.Visible = false;
                     break;
                 case "SoundEditorTab":
                     SPACFileNameTextEdit.Visible = false;
@@ -392,12 +597,15 @@ namespace MTF.SoundTool
                     OpenSTRQFileButton.Visible = false;
                     SaveSTRQFileButton.Visible = false;
                     CloseSTRQFileButton.Visible = false;
+                    SyncSTRQAudioButton.Visible = false;
 
                     SoundConversionTextEdit.Visible = true;
                     OpenFilesButton.Visible = true;
                     ClearFilesButton.Visible = true;
                     SaveFilesButton.Visible = true;
                     ConversionTypeComboBox.Visible = true;
+                    SampleRateComboBox.Visible = true;
+                    ChannelsComboBox.Visible = true;
                     break;
             }
         }
@@ -434,36 +642,9 @@ namespace MTF.SoundTool
 
         private void Theme_IndexChanged(object sender, EventArgs e)
         {
-            string Value = ThemeRadioGroup.EditValue.ToString();
-            UserLookAndFeel.Default.SetSkinStyle(UserLookAndFeel.Default.ActiveSkinName, Value);
-
-            string AppDir = Directory.GetCurrentDirectory();
-            string ConfigDir = AppDir + "/MTFSoundTool.exe.config";
-            string UpdaterConfigDir = AppDir + "/Updater.exe.config";
-
-            if (File.Exists(ConfigDir))
-            {
-                string Config = File.ReadAllText(ConfigDir);
-
-                if (Config.Contains("VS Dark") && Value == "VS Light")
-                    Config = Config.Replace("VS Dark", "VS Light");
-                else if (Config.Contains("VS Light") && Value == "VS Dark")
-                    Config = Config.Replace("VS Light", "VS Dark");
-
-                File.WriteAllText(ConfigDir, Config);
-            }
-
-            if (File.Exists(UpdaterConfigDir))
-            {
-                string UpdaterConfig = File.ReadAllText(UpdaterConfigDir);
-
-                if (UpdaterConfig.Contains("VS Dark") && Value == "VS Light")
-                    UpdaterConfig = UpdaterConfig.Replace("VS Dark", Value);
-                else if (UpdaterConfig.Contains("VS Light") && Value == "VS Dark")
-                    UpdaterConfig = UpdaterConfig.Replace("VS Light", Value);
-
-                File.WriteAllText(UpdaterConfigDir, UpdaterConfig);
-            }
+            Settings.Palette = ThemeRadioGroup.EditValue.ToString();
+            UserLookAndFeel.Default.SetSkinStyle(UserLookAndFeel.Default.ActiveSkinName, Settings.Palette);
+            SaveSettings();
         }
 
         private void OpenSPACFile_Click(object sender, EventArgs e)
@@ -476,7 +657,7 @@ namespace MTF.SoundTool
 
                 if (OFD.ShowDialog() == DialogResult.OK)
                 {
-                    SPACFile = SPACHelper.ReadSPAC(OFD.FileName, OFD.SafeFileName);
+                    SPACFile = ReadFile(() => SPACHelper.ReadSPAC(OFD.FileName));
 
                     if (SPACFile == null)
                         return;
@@ -519,6 +700,7 @@ namespace MTF.SoundTool
                 if (SFD.ShowDialog() == DialogResult.OK)
                 {
                     SPACHelper.WriteSPAC(SFD.FileName, SPACFile);
+                    XtraMessageBox.Show("SPC file saved sucessfully!", "Done!", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
             }
         }
@@ -530,6 +712,8 @@ namespace MTF.SoundTool
                 XtraMessageBox.Show("There isn't any SPC file loaded.", "Ops!", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return;
             }
+
+            StopPlayback();
 
             SPACFile = null;
             SPACFileNameTextEdit.Text = "No SPC file loaded.";
@@ -545,7 +729,7 @@ namespace MTF.SoundTool
 
                 if (OFD.ShowDialog() == DialogResult.OK)
                 {
-                    STRQFile = STRQHelper.ReadSTRQ(OFD.FileName, OFD.SafeFileName);
+                    STRQFile = ReadFile(() => STRQHelper.ReadSTRQ(OFD.FileName));
 
                     if (STRQFile == null)
                         return;
@@ -575,7 +759,7 @@ namespace MTF.SoundTool
 
             using (SaveFileDialog SFD = new SaveFileDialog())
             {
-                if (STRQFile.Version == (int)STRQVersion.REV1 || STRQFile.Version == (int)STRQVersion.REV2)
+                if (STRQFile.Format == "STQR")
                     SFD.Filter = "STQR files (*.stqr)|*.stqr";
                 else
                     SFD.Filter = "STQ files (*.stq)|*.stq";
@@ -586,6 +770,7 @@ namespace MTF.SoundTool
                 if (SFD.ShowDialog() == DialogResult.OK)
                 {
                     STRQHelper.WriteSTRQ(SFD.FileName, STRQFile);
+                    XtraMessageBox.Show("STQ file saved sucessfully!", "Done!", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
             }
         }
@@ -603,6 +788,77 @@ namespace MTF.SoundTool
             STRQDataGridControl.DataSource = null;
         }
 
+        private async void SyncSTRQAudio_Click(object sender, EventArgs e)
+        {
+            if (STRQFile == null)
+            {
+                XtraMessageBox.Show("There isn't any STQ file loaded.", "Ops!", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+
+            using (XtraFolderBrowserDialog FBD = CreateFolderDialog("Select the folder with the audio files referenced by this STQ (subfolders are searched too)"))
+            {
+                if (!ShowFolderDialog(FBD))
+                    return;
+
+                string[] AudioExtensions = { ".sngw", ".ogg", ".mca", ".wav", ".xsew", ".fwse" };
+                string Folder = FBD.SelectedPath;
+                List<STRQEntry> Entries = STRQFile.STRQEntries;
+                SoundInfo[] Infos = new SoundInfo[Entries.Count];
+                List<string> Errors = new List<string>();
+                ILookup<string, string> SoundFiles = null;
+
+                if (!await RunBatch("Indexing", 1, i => SoundFiles = Directory.EnumerateFiles(Folder, "*.*", SearchOption.AllDirectories).Where(x => AudioExtensions.Contains(Path.GetExtension(x).ToLowerInvariant())).ToLookup(x => Path.GetFileNameWithoutExtension(x), StringComparer.OrdinalIgnoreCase)))
+                    return;
+
+                bool Completed = await RunBatch("Reading", Entries.Count, i =>
+                {
+                    string SoundFile = STRQHelper.FindSoundFile(Entries[i], SoundFiles);
+
+                    if (SoundFile == null)
+                    {
+                        Errors.Add($"{Entries[i].Path}{Entries[i].Name}: Audio file not found.");
+                        return;
+                    }
+
+                    try
+                    {
+                        Infos[i] = SoundFormatHelper.GetSoundInfo(SoundFile);
+                    }
+                    catch (MTFFormatException Ex)
+                    {
+                        Errors.Add(Ex.Message);
+                    }
+                });
+
+                if (!Completed)
+                    return;
+
+                int Updated = 0;
+                int Unchanged = 0;
+
+                for (int i = 0; i < Entries.Count; i++)
+                {
+                    if (Infos[i] == null)
+                        continue;
+
+                    if (STRQHelper.ApplySoundInfo(STRQFile, Entries[i], Infos[i]))
+                        Updated++;
+                    else
+                        Unchanged++;
+                }
+
+                STRQDataGridControl.RefreshDataSource();
+
+                string Summary = $"{Updated} entries updated, {Unchanged} already matched and {Errors.Count} skipped. Remember to save the STQ file.";
+
+                if (Errors.Count == 0)
+                    XtraMessageBox.Show(Summary, "Done!", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                else
+                    ShowSkippedFiles(Summary, Errors);
+            }
+        }
+
         private void STRQGrid_CellValueChanged(object sender, CellValueChangedEventArgs e)
         {
             if (STRQFile == null)
@@ -614,37 +870,30 @@ namespace MTF.SoundTool
 
         private void PlaySPACSound_Click(object sender, EventArgs e)
         {
-            if (SPACFile == null)
+            if (SPACFile == null || SPACDataGridView.FocusedRowHandle < 0)
                 return;
 
-            WAVE WAVEFile = null;
-
-            switch (SPACFile.Version)
-            {
-                case (int)SPACVersion.LostPlanet:
-                case (int)SPACVersion.RE5:
-                    FWSE FWSEFile = SPACDataGridView.GetRow(SPACDataGridView.FocusedRowHandle) as FWSE;
-                    WAVEFile = FWSEHelper.ConvertToWAVE(FWSEFile);
-                    break;
-                case (int)SPACVersion.RE6:
-                    XSEW XSEWFile = SPACDataGridView.GetRow(SPACDataGridView.FocusedRowHandle) as XSEW;
-                    WAVEFile = XSEWHelper.ConvertToWAVE(XSEWFile);
-                    break;
-            }
-
-            string WAVEFileDir = Directory.GetCurrentDirectory() + "/ToPlay.wav";
-            WAVEHelper.WriteWAVE(WAVEFileDir, WAVEFile, false);
-            MemoryStream MS = new MemoryStream(File.ReadAllBytes(WAVEFileDir));
-            File.Delete(WAVEFileDir);
-            AppSoundPlayer.Stream = MS;
-            AppSoundPlayer.Play();
+            object Row = SPACDataGridView.GetRow(SPACDataGridView.FocusedRowHandle);
 
             SPACDataGridView.CloseEditor();
+
+            TogglePlayback(Row, () =>
+            {
+                switch (Row)
+                {
+                    case FWSE FWSEFile:
+                        return FWSEHelper.ConvertToWAVE(FWSEFile);
+                    case XSEW XSEWFile:
+                        return XSEWHelper.ConvertToWAVE(XSEWFile);
+                    default:
+                        return null;
+                }
+            });
         }
 
         private void ExtractSPACSound_Click(object sender, EventArgs e)
         {
-            if (SPACFile == null)
+            if (SPACFile == null || SPACDataGridView.FocusedRowHandle < 0)
                 return;
 
             using (SaveFileDialog SFD = new SaveFileDialog())
@@ -666,9 +915,11 @@ namespace MTF.SoundTool
                             {
                                 case 1:
                                     FWSEHelper.WriteFWSE(SFD.FileName, FWSEFile);
+                                    XtraMessageBox.Show("FWSE file written sucessfully!", "Done!", MessageBoxButtons.OK, MessageBoxIcon.Information);
                                     break;
                                 case 2:
                                     WAVEHelper.WriteWAVE(SFD.FileName, FWSEHelper.ConvertToWAVE(FWSEFile));
+                                    XtraMessageBox.Show("WAVE file written sucessfully!", "Done!", MessageBoxButtons.OK, MessageBoxIcon.Information);
                                     break;
                             }
                         }
@@ -688,9 +939,11 @@ namespace MTF.SoundTool
                             {
                                 case 1:
                                     XSEWHelper.WriteXSEW(SFD.FileName, XSEWFile);
+                                    XtraMessageBox.Show("XSEW file written sucessfully!", "Done!", MessageBoxButtons.OK, MessageBoxIcon.Information);
                                     break;
                                 case 2:
                                     WAVEHelper.WriteWAVE(SFD.FileName, XSEWHelper.ConvertToWAVE(XSEWFile));
+                                    XtraMessageBox.Show("WAVE file written sucessfully!", "Done!", MessageBoxButtons.OK, MessageBoxIcon.Information);
                                     break;
                             }
                         }
@@ -704,7 +957,7 @@ namespace MTF.SoundTool
 
         private void ReplaceSPACSound_Click(object sender, EventArgs e)
         {
-            if (SPACFile == null)
+            if (SPACFile == null || SPACDataGridView.FocusedRowHandle < 0)
                 return;
 
             int Index;
@@ -727,7 +980,7 @@ namespace MTF.SoundTool
                         {
                             string Format = "";
 
-                            using (FileStream FS = new FileStream(OFD.FileName, FileMode.Open))
+                            using (FileStream FS = new FileStream(OFD.FileName, FileMode.Open, FileAccess.Read))
                             {
                                 using (BinaryReader BR = new BinaryReader(FS))
                                 {
@@ -744,7 +997,7 @@ namespace MTF.SoundTool
 
                             if (Format == "RIFF")
                             {
-                                WAVE WAVEFile = WAVEHelper.ReadWAVE(OFD.FileName, OFD.SafeFileName);
+                                WAVE WAVEFile = ReadFile(() => WAVEHelper.ReadWAVE(OFD.FileName));
 
                                 if (WAVEFile == null)
                                     break;
@@ -755,12 +1008,12 @@ namespace MTF.SoundTool
                                     break;
                                 }
 
-                                FWSE FWSEFile = FWSEHelper.ConvertToFWSE(WAVEFile, Index);
+                                FWSE FWSEFile = FWSEHelper.ConvertToFWSE(WAVEFile, FocusedFWSEFile);
                                 SPACHelper.ReplaceSPACSound(SPACFile, FWSEFile, Index);
                             }
                             else if (Format == "FWSE")
                             {
-                                FWSE FWSEFile = FWSEHelper.ReadFWSE(OFD.FileName, OFD.SafeFileName, Index);
+                                FWSE FWSEFile = ReadFile(() => FWSEHelper.ReadFWSE(OFD.FileName, Index));
 
                                 if (FWSEFile == null)
                                     break;
@@ -789,57 +1042,9 @@ namespace MTF.SoundTool
 
                         if (OFD.ShowDialog() == DialogResult.OK)
                         {
-                            string ChunkID = "";
-                            ushort AudioFormat;
-
-                            using (FileStream FS = new FileStream(OFD.FileName, FileMode.Open))
+                            if (WAVEHelper.ValidadeWAVEFile(OFD.FileName))
                             {
-                                using (BinaryReader BR = new BinaryReader(FS))
-                                {
-                                    if (FS.Length < 22)
-                                    {
-                                        XtraMessageBox.Show("The file stream is too short to be a XSEW or a WAVE file.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                                        break;
-                                    }
-
-                                    for (int i = 0; i < 4; i++)
-                                        ChunkID += (char)BR.ReadByte();
-
-                                    if (ChunkID != "RIFF")
-                                    {
-                                        XtraMessageBox.Show("Invalid file selected, please refer to a valid XSEW or WAVE file.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                                        break;
-                                    }
-
-                                    uint ChunkSize = BR.ReadUInt32();
-                                    if (ChunkSize + 8 > FS.Length)
-                                    {
-                                        XtraMessageBox.Show("The file's total length doesn't match what is registered inside of it.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                                        break;
-                                    }
-
-                                    string Format = "";
-                                    for (int i = 0; i < 4; i++)
-                                        Format += (char)BR.ReadByte();
-
-                                    string Subchunck1ID = "";
-                                    for (int i = 0; i < 4; i++)
-                                        Subchunck1ID += (char)BR.ReadByte();
-
-                                    uint Subchunk1Size = BR.ReadUInt32();
-                                    AudioFormat = BR.ReadUInt16();
-
-                                    if (Format != "WAVE" || Subchunck1ID != "fmt " || Subchunk1Size != 16 && Subchunk1Size != 50 || AudioFormat != 1 && AudioFormat != 2)
-                                    {
-                                        XtraMessageBox.Show("Invalid file selected, please refer to a valid XSEW or WAVE file.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                                        break;
-                                    }
-                                }
-                            }
-
-                            if (AudioFormat == 1)
-                            {
-                                WAVE WAVEFile = WAVEHelper.ReadWAVE(OFD.FileName, OFD.SafeFileName);
+                                WAVE WAVEFile = ReadFile(() => WAVEHelper.ReadWAVE(OFD.FileName));
 
                                 if (WAVEFile == null)
                                     break;
@@ -850,12 +1055,12 @@ namespace MTF.SoundTool
                                     break;
                                 }
 
-                                XSEW XSEWFile = XSEWHelper.ConvertToXSEW(WAVEFile, Index);
+                                XSEW XSEWFile = XSEWHelper.ConvertToXSEW(WAVEFile, Index, XSEWHelper.GetLoopStart(SPACFile.XSEWFiles[Index]), XSEWHelper.GetLoopEnd(SPACFile.XSEWFiles[Index]));
                                 SPACHelper.ReplaceSPACSound(SPACFile, XSEWFile, Index);
                             }
-                            else if (AudioFormat == 2)
+                            else if (XSEWHelper.ValidadeXSEWFile(OFD.FileName))
                             {
-                                XSEW XSEWFile = XSEWHelper.ReadXSEW(OFD.FileName, OFD.SafeFileName, Index);
+                                XSEW XSEWFile = ReadFile(() => XSEWHelper.ReadXSEW(OFD.FileName, Index));
 
                                 if (XSEWFile == null)
                                     break;
@@ -867,6 +1072,11 @@ namespace MTF.SoundTool
                                 }
 
                                 SPACHelper.ReplaceSPACSound(SPACFile, XSEWFile, Index);
+                            }
+                            else
+                            {
+                                XtraMessageBox.Show("Invalid file selected, please refer to a valid XSEW or WAVE file.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                                break;
                             }
 
                             SPACDataGridControl.RefreshDataSource();
@@ -880,7 +1090,7 @@ namespace MTF.SoundTool
             SPACDataGridView.CloseEditor();
         }
 
-        private void ExtractSPACData_Click(object sender, EventArgs e)
+        private async void ExtractSPACData_Click(object sender, EventArgs e)
         {
             if (SPACFile == null)
             {
@@ -888,9 +1098,9 @@ namespace MTF.SoundTool
                 return;
             }
 
-            using (FolderBrowserDialog FBD = new FolderBrowserDialog())
+            using (XtraFolderBrowserDialog FBD = CreateFolderDialog("Select the folder to extract the sounds to"))
             {
-                if (FBD.ShowDialog() == DialogResult.OK)
+                if (ShowFolderDialog(FBD))
                 {
                     string BasePath = FBD.SelectedPath + @"\";
 
@@ -900,33 +1110,25 @@ namespace MTF.SoundTool
                         case (int)SPACVersion.RE5:
                             if (ExtractSPACDecodedCheckEdit.Checked)
                             {
-                                foreach (FWSE FWSEFile in SPACFile.FWSEFiles)
-                                    WAVEHelper.WriteWAVE($"{BasePath}{FWSEFile.Index}.wav", FWSEHelper.ConvertToWAVE(FWSEFile), false);
-
-                                XtraMessageBox.Show("WAVE files written sucessfully!", "Done!", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                                if (await RunBatch("Extracting", SPACFile.FWSEFiles.Count, i => WAVEHelper.WriteWAVE($"{BasePath}{SPACFile.FWSEFiles[i].Index}.wav", FWSEHelper.ConvertToWAVE(SPACFile.FWSEFiles[i]))))
+                                    XtraMessageBox.Show("WAVE files written sucessfully!", "Done!", MessageBoxButtons.OK, MessageBoxIcon.Information);
                             }
                             else
                             {
-                                foreach (FWSE FWSEFile in SPACFile.FWSEFiles)
-                                    FWSEHelper.WriteFWSE($"{BasePath}{FWSEFile.Index}.fwse", FWSEFile, false);
-
-                                XtraMessageBox.Show("FWSE files written sucessfully!", "Done!", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                                if (await RunBatch("Extracting", SPACFile.FWSEFiles.Count, i => FWSEHelper.WriteFWSE($"{BasePath}{SPACFile.FWSEFiles[i].Index}.fwse", SPACFile.FWSEFiles[i])))
+                                    XtraMessageBox.Show("FWSE files written sucessfully!", "Done!", MessageBoxButtons.OK, MessageBoxIcon.Information);
                             }
                             break;
                         case (int)SPACVersion.RE6:
                             if (ExtractSPACDecodedCheckEdit.Checked)
                             {
-                                foreach (XSEW XSEWFile in SPACFile.XSEWFiles)
-                                    WAVEHelper.WriteWAVE($"{BasePath}{XSEWFile.Index}.wav", XSEWHelper.ConvertToWAVE(XSEWFile), false);
-
-                                XtraMessageBox.Show("WAVE files written sucessfully!", "Done!", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                                if (await RunBatch("Extracting", SPACFile.XSEWFiles.Count, i => WAVEHelper.WriteWAVE($"{BasePath}{SPACFile.XSEWFiles[i].Index}.wav", XSEWHelper.ConvertToWAVE(SPACFile.XSEWFiles[i]))))
+                                    XtraMessageBox.Show("WAVE files written sucessfully!", "Done!", MessageBoxButtons.OK, MessageBoxIcon.Information);
                             }
                             else
                             {
-                                foreach (XSEW XSEWFile in SPACFile.XSEWFiles)
-                                    XSEWHelper.WriteXSEW($"{BasePath}{XSEWFile.Index}.xsew", XSEWFile, false);
-
-                                XtraMessageBox.Show("XSEW files written sucessfully!", "Done!", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                                if (await RunBatch("Extracting", SPACFile.XSEWFiles.Count, i => XSEWHelper.WriteXSEW($"{BasePath}{SPACFile.XSEWFiles[i].Index}.xsew", SPACFile.XSEWFiles[i])))
+                                    XtraMessageBox.Show("XSEW files written sucessfully!", "Done!", MessageBoxButtons.OK, MessageBoxIcon.Information);
                             }
                             break;
                     }
@@ -934,7 +1136,7 @@ namespace MTF.SoundTool
             }
         }
 
-        private void ReplaceSPACData_Click(object sender, EventArgs e)
+        private async void ReplaceSPACData_Click(object sender, EventArgs e)
         {
             if (SPACFile == null)
             {
@@ -942,360 +1144,216 @@ namespace MTF.SoundTool
                 return;
             }
 
-            int Replaced = 0;
-            int Skipped = 0;
+            bool IsXSEWContainer = SPACFile.Version == (int)SPACVersion.RE6;
+            string ContainerFormat = IsXSEWContainer ? SoundFormatHelper.XSEW : SoundFormatHelper.FWSE;
+            int SoundCount = SPACFile.Sounds;
 
             using (OpenFileDialog OFD = new OpenFileDialog())
             {
-                switch (SPACFile.Version)
+                OFD.Filter = IsXSEWContainer ? "XSEW/WAVE Files (*.xsew;*.wav)|*.xsew;*.wav|All Files|*.*" : "FWSE/WAVE Files (*.fwse;*.wav)|*.fwse;*.wav|All Files|*.*";
+                OFD.Title = IsXSEWContainer ? "Select one or more XSEW or WAVE files" : "Select one or more FWSE or WAVE files";
+                OFD.RestoreDirectory = true;
+                OFD.Multiselect = true;
+
+                if (OFD.ShowDialog() != DialogResult.OK)
+                    return;
+
+                string[] FileNames = OFD.FileNames;
+                object[] Replacements = new object[FileNames.Length];
+                int[] Indexes = new int[FileNames.Length];
+                List<string> Errors = new List<string>();
+
+                bool Completed = await RunBatch("Reading", FileNames.Length, i =>
                 {
-                    case (int)SPACVersion.LostPlanet:
-                    case (int)SPACVersion.RE5:
+                    string FileName = Path.GetFileName(FileNames[i]);
 
-                        OFD.Filter = "FWSE Files (*.fwse)|*.fwse|WAVE Files (*.wav)|*.wav";
-                        OFD.Title = "Select a FWSE or a WAVE file";
-                        OFD.RestoreDirectory = true;
-                        OFD.Multiselect = true;
+                    if (!int.TryParse(Path.GetFileNameWithoutExtension(FileNames[i]), out int Index) || Index < 0 || Index >= SoundCount)
+                    {
+                        Errors.Add($"Skipping file {FileName}: The file must be named after a valid index.");
+                        return;
+                    }
 
-                        if (OFD.ShowDialog() == DialogResult.OK)
+                    try
+                    {
+                        string Format = SoundFormatHelper.DetectFormat(FileNames[i], out string Error);
+
+                        if (Format == null)
                         {
-                            for (int i = 0; i < OFD.FileNames.Length; i++)
-                            {
-                                string FileNameClear = OFD.SafeFileNames[i].ToLower();
-
-                                switch (OFD.FilterIndex)
-                                {
-                                    case 1:
-                                        FileNameClear = FileNameClear.Replace(".fwse", "");
-                                        break;
-                                    case 2:
-                                        FileNameClear = FileNameClear.Replace(".wav", "");
-                                        break;
-                                }
-
-                                if (!int.TryParse(FileNameClear, out int Index) || SPACFile.FWSEFiles.Count - 1 < Index)
-                                {
-                                    XtraMessageBox.Show($"Skipping file {OFD.SafeFileNames[i]}: The file must be named after a valid index.", "Warning", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                                    Skipped++;
-                                    continue;
-                                }
-
-                                string Format = "";
-
-                                using (FileStream FS = new FileStream(OFD.FileNames[i], FileMode.Open))
-                                {
-                                    using (BinaryReader BR = new BinaryReader(FS))
-                                    {
-                                        if (FS.Length < 4)
-                                        {
-                                            XtraMessageBox.Show($"Skipping file {OFD.SafeFileNames[i]}: The file stream is too short to be a FWSE or a WAVE file.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                                            Skipped++;
-                                            continue;
-                                        }
-
-                                        for (int j = 0; j < 4; j++)
-                                            Format += (char) BR.ReadByte();
-                                    }
-                                }
-
-                                if (Format == "RIFF")
-                                {
-                                    WAVE WAVEFile = WAVEHelper.ReadWAVE(OFD.FileNames[i], OFD.SafeFileNames[i]);
-
-                                    if (WAVEFile == null || WAVEFile.NumChannels != 1)
-                                    {
-                                        Skipped++;
-                                        continue;
-                                    }
-
-                                    FWSE FWSEFile = FWSEHelper.ConvertToFWSE(WAVEFile, Index);
-                                    SPACHelper.ReplaceSPACSound(SPACFile, FWSEFile, Index);
-                                    Replaced++;
-                                }
-                                else if (Format == "FWSE")
-                                {
-                                    FWSE FWSEFile = FWSEHelper.ReadFWSE(OFD.FileNames[i], OFD.SafeFileNames[i], Index);
-
-                                    if (FWSEFile == null)
-                                    {
-                                        Skipped++;
-                                        continue;
-                                    }
-
-                                    SPACHelper.ReplaceSPACSound(SPACFile, FWSEFile, Index);
-                                    Replaced++;
-                                }
-                                else
-                                {
-                                    XtraMessageBox.Show($"Skipping file {OFD.SafeFileNames[i]}: Incorrect file format selected, please refer to a valid FWSE or WAVE file.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                                    Skipped++;
-                                }
-                            }
-
-                            SPACDataGridControl.RefreshDataSource();
-                            XtraMessageBox.Show($"Task completed with a total of {Skipped} files skipped and a total of {Replaced} files replaced.", "Done!", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                            Errors.Add(Error);
+                            return;
                         }
 
-                        break;
-
-                    case (int)SPACVersion.RE6:
-
-                        OFD.Filter = "XSEW Files (*.xsew)|*.xsew|WAVE Files (*.wav)|*.wav";
-                        OFD.Title = "Select a XSEW or a WAVE file";
-                        OFD.RestoreDirectory = true;
-                        OFD.Multiselect = true;
-
-                        if (OFD.ShowDialog() == DialogResult.OK)
+                        if (Format != ContainerFormat && Format != SoundFormatHelper.WAVE)
                         {
-                            for (int i = 0; i < OFD.FileNames.Length; i++)
-                            {
-                                string FileNameClear = OFD.SafeFileNames[i].ToLower();
-
-                                switch (OFD.FilterIndex)
-                                {
-                                    case 1:
-                                        FileNameClear = FileNameClear.Replace(".xsew", "");
-                                        break;
-                                    case 2:
-                                        FileNameClear = FileNameClear.Replace(".wav", "");
-                                        break;
-                                }
-
-                                if (!int.TryParse(FileNameClear, out int Index) || SPACFile.XSEWFiles.Count - 1 < Index)
-                                {
-                                    XtraMessageBox.Show($"Skipping file {OFD.SafeFileNames[i]}: The file must be named after a valid index.", "Warning", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                                    Skipped++;
-                                    continue;
-                                }
-
-                                string ChunkID = "";
-                                ushort AudioFormat;
-
-                                using (FileStream FS = new FileStream(OFD.FileNames[i], FileMode.Open))
-                                {
-                                    using (BinaryReader BR = new BinaryReader(FS))
-                                    {
-                                        if (FS.Length < 22)
-                                        {
-                                            XtraMessageBox.Show($"Skipping file {OFD.SafeFileNames[i]}: The file stream is too short to be a XSEW or a WAVE file.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                                            Skipped++;
-                                            continue;
-                                        }
-
-                                        for (int j = 0; j < 4; j++)
-                                            ChunkID += (char)BR.ReadByte();
-
-                                        if (ChunkID != "RIFF")
-                                        {
-                                            XtraMessageBox.Show($"Skipping file {OFD.SafeFileNames[i]}: Incorrect file format selected, please refer to a valid XSEW or WAVE file.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                                            Skipped++;
-                                        }
-
-                                        uint ChunkSize = BR.ReadUInt32();
-                                        if (ChunkSize + 8 < FS.Length)
-                                        {
-                                            XtraMessageBox.Show($"Skipping file {OFD.SafeFileNames[i]}: It's total length doesn't match what is registered inside of it.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                                            Skipped++;
-                                            continue;
-                                        }
-
-                                        string Format = "";
-                                        for (int j = 0; j < 4; j++)
-                                            Format += (char)BR.ReadByte();
-
-                                        string Subchunck1ID = "";
-                                        for (int j = 0; j < 4; j++)
-                                            Subchunck1ID += (char)BR.ReadByte();
-
-                                        uint Subchunk1Size = BR.ReadUInt32();
-                                        AudioFormat = BR.ReadUInt16();
-
-                                        if (Format != "WAVE" || Subchunck1ID != "fmt " || Subchunk1Size != 16 && Subchunk1Size != 50 || AudioFormat != 1 && AudioFormat != 2)
-                                        {
-                                            XtraMessageBox.Show($"Skipping file {OFD.SafeFileNames[i]}: Incorrect file format selected, please refer to a valid XSEW or WAVE file.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                                            Skipped++;
-                                            continue;
-                                        }
-                                    }
-                                }
-
-                                if (AudioFormat == 1)
-                                {
-                                    WAVE WAVEFile = WAVEHelper.ReadWAVE(OFD.FileNames[i], OFD.SafeFileNames[i]);
-
-                                    if (WAVEFile == null || WAVEFile.NumChannels != 1)
-                                    {
-                                        Skipped++;
-                                        continue;
-                                    }
-
-                                    XSEW XSEWFile = XSEWHelper.ConvertToXSEW(WAVEFile, Index);
-                                    SPACHelper.ReplaceSPACSound(SPACFile, XSEWFile, Index);
-                                    Replaced++;
-                                }
-                                else if (AudioFormat == 2)
-                                {
-                                    XSEW XSEWFile = XSEWHelper.ReadXSEW(OFD.FileNames[i], OFD.SafeFileNames[i], Index);
-
-                                    if (XSEWFile == null)
-                                    {
-                                        Skipped++;
-                                        continue;
-                                    }
-
-                                    SPACHelper.ReplaceSPACSound(SPACFile, XSEWFile, Index);
-                                    Replaced++;
-                                }
-                            }
-
-                            SPACDataGridControl.RefreshDataSource();
-                            XtraMessageBox.Show($"Task completed with a total of {Skipped} files skipped and a total of {Replaced} files replaced.", "Done!", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                            Errors.Add($"Skipping file {FileName}: Incorrect file format selected, please refer to a valid {ContainerFormat} or WAVE file.");
+                            return;
                         }
 
-                        break;
+                        object SoundFile = SoundFormatHelper.ReadSoundFile(FileNames[i], Format, Index);
+
+                        if (SoundFile is WAVE WAVEFile && WAVEFile.NumChannels != 1 || SoundFile is XSEW XSEWFile && XSEWFile.NumChannels != 1)
+                        {
+                            Errors.Add($"Skipping file {FileName}: The file must be mono (1 channel).");
+                            return;
+                        }
+
+                        if (SoundFile is WAVE MonoWAVE)
+                            SoundFile = IsXSEWContainer ? (object)XSEWHelper.ConvertToXSEW(MonoWAVE, Index, XSEWHelper.GetLoopStart(SPACFile.XSEWFiles[Index]), XSEWHelper.GetLoopEnd(SPACFile.XSEWFiles[Index])) : FWSEHelper.ConvertToFWSE(MonoWAVE, SPACFile.FWSEFiles[Index]);
+
+                        Indexes[i] = Index;
+                        Replacements[i] = SoundFile;
+                    }
+                    catch (MTFFormatException Ex)
+                    {
+                        Errors.Add(Ex.Message);
+                    }
+                });
+
+                if (!Completed)
+                    return;
+
+                int Replaced = 0;
+
+                for (int i = 0; i < FileNames.Length; i++)
+                {
+                    if (Replacements[i] == null)
+                        continue;
+
+                    SPACHelper.ReplaceSPACSound(SPACFile, Replacements[i], Indexes[i]);
+                    Replaced++;
                 }
+
+                SPACDataGridControl.RefreshDataSource();
+
+                string Summary = $"Task completed with a total of {Errors.Count} files skipped and a total of {Replaced} files replaced.";
+
+                if (Errors.Count == 0)
+                    XtraMessageBox.Show(Summary, "Done!", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                else
+                    ShowSkippedFiles(Summary, Errors);
             }
+        }
+
+        private static SCGI CreateSCGI(string FilePath, string Format, int Index)
+        {
+            SCGI SCGIFile = new SCGI();
+            SCGIFile.SoundFile = SoundFormatHelper.ReadSoundFile(FilePath, Format, Index);
+            SCGIFile.Format = Format;
+            SCGIFile.FileName = Path.GetFileNameWithoutExtension(FilePath);
+
+            switch (SCGIFile.SoundFile)
+            {
+                case FWSE FWSEFile:
+                    SCGIFile.DurationSpan = FWSEFile.DurationSpan;
+                    SCGIFile.BitsPerSample = FWSEFile.BitsPerSample;
+                    SCGIFile.NumChannels = FWSEFile.NumChannels;
+                    SCGIFile.Samples = FWSEFile.Samples;
+                    SCGIFile.SampleRate = FWSEFile.SampleRate;
+                    SCGIFile.LoopStart = FWSEHelper.HasLoop(FWSEFile) ? FWSEHelper.GetLoopStart(FWSEFile) : -1;
+                    SCGIFile.LoopEnd = FWSEHelper.HasLoop(FWSEFile) ? FWSEHelper.GetLoopEnd(FWSEFile) : -1;
+                    break;
+                case XSEW XSEWFile:
+                    SCGIFile.DurationSpan = XSEWFile.DurationSpan;
+                    SCGIFile.BitsPerSample = XSEWFile.BitsPerSample;
+                    SCGIFile.NumChannels = XSEWFile.NumChannels;
+                    SCGIFile.Samples = XSEWFile.Samples;
+                    SCGIFile.SampleRate = (int)XSEWFile.SampleRate;
+                    SCGIFile.LoopStart = XSEWHelper.GetLoopStart(XSEWFile);
+                    SCGIFile.LoopEnd = XSEWHelper.GetLoopEnd(XSEWFile);
+                    break;
+                case MCA3DS MCAFile:
+                    SCGIFile.DurationSpan = MCAFile.DurationSpan;
+                    SCGIFile.BitsPerSample = 16;
+                    SCGIFile.NumChannels = MCAFile.NumChannels;
+                    SCGIFile.Samples = MCAFile.Samples;
+                    SCGIFile.SampleRate = MCAFile.SampleRate;
+                    SCGIFile.LoopStart = MCAFile.LoopStart;
+                    SCGIFile.LoopEnd = MCAFile.LoopEnd;
+                    break;
+                case WAVE WAVEFile:
+                    SCGIFile.DurationSpan = TimeSpan.FromSeconds((double)WAVEFile.Subchunk2Size / WAVEFile.ByteRate);
+                    SCGIFile.BitsPerSample = WAVEFile.BitsPerSample;
+                    SCGIFile.NumChannels = WAVEFile.NumChannels;
+                    SCGIFile.Samples = (int)(WAVEFile.Subchunk2Size / WAVEFile.BlockAlign);
+                    SCGIFile.SampleRate = (int)WAVEFile.SampleRate;
+                    break;
+            }
+
+            return SCGIFile;
+        }
+
+        private static void ShowSkippedFiles(string Summary, List<string> Errors)
+        {
+            if (Errors.Count == 0)
+                return;
+
+            string Details = string.Join(Environment.NewLine, Errors.Take(15));
+
+            if (Errors.Count > 15)
+                Details += $"{Environment.NewLine}... and {Errors.Count - 15} more.";
+
+            XtraMessageBox.Show($"{Summary}{Environment.NewLine}{Environment.NewLine}{Details}", "Warning", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
 
         private void LoadFiles_Click(object sender, EventArgs e)
         {
             using (OpenFileDialog OFD = new OpenFileDialog())
             {
-                OFD.Filter = "FWSE Files (*.fwse)|*.fwse|XSEW Files (*.xsew)|*.xsew|MADP Files (*.mca)|*.mca|WAVE Files (*.wav)|*.wav";
+                OFD.Filter = "Sound Files (*.fwse;*.xsew;*.mca;*.wav;*.724DF879)|*.fwse;*.xsew;*.mca;*.wav;*.724DF879|All Files|*.*";
                 OFD.Title = "Select one or more FWSE/XSEW/MADP/WAVE file";
                 OFD.RestoreDirectory = true;
                 OFD.Multiselect = true;
 
                 if (OFD.ShowDialog() == DialogResult.OK)
-                {
-                    List<ListItem> ConversionTypes = new List<ListItem>();
-                    SCGI SCGIFile;
-
-                    ToConvertFiles = new List<SCGI>();
-
-                    for (int i = 0; i < OFD.FileNames.Length; i++)
-                    {
-                        switch (OFD.FilterIndex)
-                        {
-                            case 1:
-                                FWSE FWSEFile = FWSEHelper.ReadFWSE(OFD.FileNames[i], OFD.SafeFileNames[i], i);
-
-                                if (FWSEFile == null)
-                                    continue;
-
-                                SCGIFile = new SCGI();
-                                SCGIFile.SoundFile = FWSEFile;
-                                SCGIFile.Format = "FWSE";
-                                SCGIFile.FileName = Path.GetFileNameWithoutExtension(OFD.FileNames[i]);
-                                SCGIFile.DurationSpan = FWSEFile.DurationSpan;
-                                SCGIFile.BitsPerSample = FWSEFile.BitsPerSample;
-                                SCGIFile.NumChannels = FWSEFile.NumChannels;
-                                SCGIFile.Samples = FWSEFile.Samples;
-                                SCGIFile.SampleRate = FWSEFile.SampleRate;
-                                ToConvertFiles.Add(SCGIFile);
-
-                                if (ConversionTypes.Count == 0)
-                                {
-                                    ConversionTypes.Add(new ListItem("Save as: WAVE", "WAVE"));
-                                    ConversionTypes.Add(new ListItem("Save as: XSEW", "XSEW"));
-                                    ConversionTypes.Add(new ListItem("Save as: MADP", "MCA"));
-                                }
-
-                                break;
-                            case 2:
-                                XSEW XSEWFile = XSEWHelper.ReadXSEW(OFD.FileNames[i], OFD.SafeFileNames[i], i);
-
-                                if (XSEWFile == null)
-                                    continue;
-
-                                SCGIFile = new SCGI();
-                                SCGIFile.SoundFile = XSEWFile;
-                                SCGIFile.Format = "XSEW";
-                                SCGIFile.FileName = Path.GetFileNameWithoutExtension(OFD.FileNames[i]);
-                                SCGIFile.DurationSpan = XSEWFile.DurationSpan;
-                                SCGIFile.BitsPerSample = XSEWFile.BitsPerSample;
-                                SCGIFile.NumChannels = XSEWFile.NumChannels;
-                                SCGIFile.Samples = XSEWFile.Samples;
-                                SCGIFile.SampleRate = (int)XSEWFile.SampleRate;
-                                ToConvertFiles.Add(SCGIFile);
-
-                                if (ConversionTypes.Count == 0)
-                                {
-                                    ConversionTypes.Add(new ListItem("Save as: WAVE", "WAVE"));
-                                    ConversionTypes.Add(new ListItem("Save as: FWSE", "FWSE"));
-                                    ConversionTypes.Add(new ListItem("Save as: MADP", "MCA"));
-                                }
-
-                                break;
-                            case 3:
-                                MCA3DS MCAFile = MCA3DSHelper.ReadMCA(OFD.FileNames[i], OFD.SafeFileNames[i]);
-
-                                if (MCAFile == null)
-                                    continue;
-
-                                SCGIFile = new SCGI();
-                                SCGIFile.SoundFile = MCAFile;
-                                SCGIFile.Format = "MADP";
-                                SCGIFile.FileName = Path.GetFileNameWithoutExtension(OFD.FileNames[i]);
-                                SCGIFile.DurationSpan = MCAFile.DurationSpan;
-                                SCGIFile.BitsPerSample = 16;
-                                SCGIFile.NumChannels = MCAFile.NumChannels;
-                                SCGIFile.Samples = MCAFile.Samples;
-                                SCGIFile.SampleRate = (int)MCAFile.SampleRate;
-                                SCGIFile.LoopStart = MCAFile.LoopStart;
-                                SCGIFile.LoopEnd = MCAFile.LoopEnd;
-                                ToConvertFiles.Add(SCGIFile);
-
-                                if (ConversionTypes.Count == 0)
-                                {
-                                    ConversionTypes.Add(new ListItem("Save as: WAVE", "WAVE"));
-                                    ConversionTypes.Add(new ListItem("Save as: FWSE", "FWSE"));
-                                    ConversionTypes.Add(new ListItem("Save as: XSEW", "XSEW"));
-                                }
-
-                                break;
-                            case 4:
-                                WAVE WAVEFile = WAVEHelper.ReadWAVE(OFD.FileNames[i], OFD.SafeFileNames[i]);
-
-                                if (WAVEFile == null)
-                                    continue;
-
-                                SCGIFile = new SCGI();
-                                SCGIFile.SoundFile = WAVEFile;
-                                SCGIFile.Format = "WAVE";
-                                SCGIFile.FileName = Path.GetFileNameWithoutExtension(OFD.FileNames[i]);
-                                SCGIFile.DurationSpan = TimeSpan.FromSeconds((double)WAVEFile.Subchunk2Size / WAVEFile.ByteRate);
-                                SCGIFile.BitsPerSample = WAVEFile.BitsPerSample;
-                                SCGIFile.NumChannels = WAVEFile.NumChannels;
-                                SCGIFile.Samples = (int)((int)WAVEFile.Subchunk2Size * 2 / WAVEFile.SampleRate);
-                                SCGIFile.SampleRate = (int)WAVEFile.SampleRate;
-                                ToConvertFiles.Add(SCGIFile);
-
-                                if (ConversionTypes.Count == 0)
-                                {
-                                    ConversionTypes.Add(new ListItem("Save as: FWSE", "FWSE"));
-                                    ConversionTypes.Add(new ListItem("Save as: XSEW", "XSEW"));
-                                    ConversionTypes.Add(new ListItem("Save as: MADP", "MCA"));
-                                }
-
-                                break;
-                        }
-                    }
-
-                    if (ToConvertFiles.Count == 0)
-                    {
-                        ClearFiles_Click(null, null);
-                        return;
-                    }
-
-                    ConversionTypeComboBox.Properties.Items.Clear();
-                    ConversionTypeComboBox.Properties.Items.AddRange(ConversionTypes);
-                    ConversionTypeComboBox.SelectedIndex = 0;
-
-                    SoundDataGridControl.DataSource = ToConvertFiles;
-                    ConversionType_IndexChanged(null, null);
-                }
+                    LoadSoundFiles(OFD.FileNames);
             }
+        }
+
+        private void SoundGrid_DragEnter(object sender, DragEventArgs e)
+        {
+            e.Effect = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
+        }
+
+        private void SoundGrid_DragDrop(object sender, DragEventArgs e)
+        {
+            if (e.Data.GetData(DataFormats.FileDrop) is string[] FileNames && FileNames.Length > 0)
+                LoadSoundFiles(FileNames.Where(File.Exists).ToArray());
+        }
+
+        private async void LoadSoundFiles(string[] FileNames)
+        {
+            SCGI[] LoadedFiles = new SCGI[FileNames.Length];
+            List<string> Errors = new List<string>();
+
+            await RunBatch("Loading", FileNames.Length, i =>
+            {
+                try
+                {
+                    string Format = SoundFormatHelper.DetectFormat(FileNames[i], out string Error);
+
+                    if (Format == null)
+                        Errors.Add(Error);
+                    else
+                        LoadedFiles[i] = CreateSCGI(FileNames[i], Format, i);
+                }
+                catch (MTFFormatException Ex)
+                {
+                    Errors.Add(Ex.Message);
+                }
+            });
+
+            ToConvertFiles = LoadedFiles.Where(x => x != null).ToList();
+
+            ShowSkippedFiles($"{Errors.Count} of {FileNames.Length} files could not be loaded:", Errors);
+
+            if (ToConvertFiles.Count == 0)
+            {
+                ClearFiles_Click(null, null);
+                return;
+            }
+
+            SoundDataGridControl.DataSource = ToConvertFiles;
+            ConversionType_IndexChanged(null, null);
         }
 
         private void ClearFiles_Click(object sender, EventArgs e)
@@ -1305,6 +1363,8 @@ namespace MTF.SoundTool
                 XtraMessageBox.Show("There isn't any sound file loaded.", "Ops!", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return;
             }
+
+            StopPlayback();
 
             ToConvertFiles = null;
             SoundConversionTextEdit.Text = "No sound file loaded.";
@@ -1318,7 +1378,7 @@ namespace MTF.SoundTool
             ConversionTypeComboBox.SelectedIndex = 0;
         }
 
-        private void SaveFiles_Click(object sender, EventArgs e)
+        private async void SaveFiles_Click(object sender, EventArgs e)
         {
             if (ToConvertFiles == null)
             {
@@ -1329,126 +1389,152 @@ namespace MTF.SoundTool
             var FilesToIgnore = new List<SCGI>();
 
             string ConversionType = (ConversionTypeComboBox.SelectedItem as ListItem).SValue;
+            int SampleRate = (SampleRateComboBox.SelectedItem as ListItem).Value;
+            int Channels = (ChannelsComboBox.SelectedItem as ListItem).Value;
 
             switch (ConversionType)
             {
                 case "FWSE":
-                case "XSEW":
-                    if (ToConvertFiles.Any(x => x.NumChannels != 1))
+                    if (Channels != 1 && ToConvertFiles.Any(x => (Channels > 0 ? Channels : x.NumChannels) != 1))
                     {
-                        XtraMessageBox.Show("There are files in the list that contains more than 1 channel (Stereo), those files will be skipped. Stereo conversion is only supported in the (MADP->WAVE / WAVE->MADP) flow.", "Warning", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                        FilesToIgnore = ToConvertFiles.Where(x => x.NumChannels != 1).ToList();
+                        XtraMessageBox.Show("There are files in the list that contains more than 1 channel (Stereo), those files will be skipped. FWSE files can only be mono, select \"Mono\" to convert them.", "Warning", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        FilesToIgnore = ToConvertFiles.Where(x => (Channels > 0 ? Channels : x.NumChannels) != 1).ToList();
                     }
 
                     break;
             }
 
-            using (FolderBrowserDialog FBD = new FolderBrowserDialog())
+            ILookup<string, string> Templates = null;
+
+            if (ConversionType == "MCA")
             {
-                if (FBD.ShowDialog() == DialogResult.OK)
+                DialogResult UseTemplates = XtraMessageBox.Show("Use the original .mca files as templates?\n\nYes: each file uses the original .mca with the same name from a folder you choose, keeping its version (v3/v4/v5) and game data. Required for Monster Hunter Generations, Monster Hunter 3 Ultimate and EX Troopers.\nNo: save as MADP v3 (RE The Mercenaries 3D).", "Info", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+
+                if (UseTemplates == DialogResult.Cancel)
+                    return;
+
+                if (UseTemplates == DialogResult.Yes)
+                {
+                    using (XtraFolderBrowserDialog TemplateFBD = CreateFolderDialog("Select the folder with the original .mca files (subfolders are searched too)"))
+                    {
+                        if (!ShowFolderDialog(TemplateFBD))
+                            return;
+
+                        string TemplateFolder = TemplateFBD.SelectedPath;
+
+                        if (!await RunBatch("Indexing", 1, i => Templates = Directory.EnumerateFiles(TemplateFolder, "*.mca", SearchOption.AllDirectories).ToLookup(x => Path.GetFileNameWithoutExtension(x), StringComparer.OrdinalIgnoreCase)))
+                            return;
+                    }
+                }
+            }
+
+            using (XtraFolderBrowserDialog FBD = CreateFolderDialog("Select the output folder"))
+            {
+                if (ShowFolderDialog(FBD))
                 {
                     string BasePath = FBD.SelectedPath + @"\";
 
-                    foreach (SCGI SCGIFile in ToConvertFiles)
+                    List<SCGI> FilesToConvert = ToConvertFiles.Where(x => !FilesToIgnore.Contains(x)).ToList();
+                    List<string> Errors = new List<string>();
+
+                    int Skipped = 0;
+
+                    bool Completed = await RunBatch("Converting", FilesToConvert.Count, i =>
                     {
-                        if (FilesToIgnore.Contains(SCGIFile))
-                            continue;
-
-                        switch (ConversionType)
+                        try
                         {
-                            case "WAVE":
+                            Skipped += ConvertSoundFile(FilesToConvert[i], ConversionType, BasePath, Templates, (uint)SampleRate, Channels) ? 0 : 1;
+                        }
+                        catch (MTFFormatException Ex)
+                        {
+                            Errors.Add(Ex.Message);
+                        }
+                    });
 
-                                WAVE WAVEFile;
+                    if (!Completed)
+                        return;
 
-                                switch (SCGIFile.Format)
-                                {
-                                    case "FWSE":
-                                        WAVEFile = FWSEHelper.ConvertToWAVE((FWSE) SCGIFile.SoundFile);
-                                        break;
-                                    case "XSEW":
-                                        WAVEFile = XSEWHelper.ConvertToWAVE((XSEW) SCGIFile.SoundFile);
-                                        break;
-                                    case "MADP":
-                                        WAVEFile = MCA3DSHelper.ConvertToWAVE((MCA3DS) SCGIFile.SoundFile);
-                                        break;
-                                    default:
-                                        continue;
-                                }
+                    string Summary = Skipped == 0 ? "Files converted successfully." : $"Files converted successfully. {Skipped} files were already in the target format and were skipped.";
 
-                                WAVEHelper.WriteWAVE($"{BasePath}{SCGIFile.FileName}.wav", WAVEFile, false);
+                    if (Errors.Count == 0)
+                        XtraMessageBox.Show(Summary, "Done!", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    else
+                        ShowSkippedFiles($"{Summary} {Errors.Count} files could not be converted:", Errors);
+                }
+            }
+        }
 
-                                break;
-                            case "FWSE":
+        private static WAVE GetSourceWAVE(SCGI SCGIFile)
+        {
+            switch (SCGIFile.Format)
+            {
+                case "WAVE":
+                    return (WAVE)SCGIFile.SoundFile;
+                case "FWSE":
+                    return FWSEHelper.ConvertToWAVE((FWSE)SCGIFile.SoundFile);
+                case "XSEW":
+                    return XSEWHelper.ConvertToWAVE((XSEW)SCGIFile.SoundFile);
+                case "MADP":
+                    return MCA3DSHelper.ConvertToWAVE((MCA3DS)SCGIFile.SoundFile);
+                default:
+                    return null;
+            }
+        }
 
-                                FWSE FWSEFile;
+        private static bool ConvertSoundFile(SCGI SCGIFile, string ConversionType, string BasePath, ILookup<string, string> Templates, uint SampleRate, int Channels)
+        {
+            string TargetFormat = ConversionType == "MCA" ? "MADP" : ConversionType;
+            bool ChangesFormat = SampleRate > 0 && SampleRate != SCGIFile.SampleRate || Channels > 0 && Channels != SCGIFile.NumChannels;
 
-                                switch (SCGIFile.Format)
-                                {
-                                    case "WAVE":
-                                        FWSEFile = FWSEHelper.ConvertToFWSE((WAVE) SCGIFile.SoundFile);
-                                        break;
-                                    case "XSEW":
-                                        FWSEFile = FWSEHelper.ConvertToFWSE(XSEWHelper.ConvertToWAVE((XSEW) SCGIFile.SoundFile));
-                                        break;
-                                    case "MADP":
-                                        FWSEFile = FWSEHelper.ConvertToFWSE(MCA3DSHelper.ConvertToWAVE((MCA3DS)SCGIFile.SoundFile));
-                                        break;
-                                    default:
-                                        continue;
-                                }
+            if (SCGIFile.Format == TargetFormat && !ChangesFormat)
+                return false;
 
-                                FWSEHelper.WriteFWSE($"{BasePath}{SCGIFile.FileName}.fwse", FWSEFile, false);
+            WAVE SourceWAVE = GetSourceWAVE(SCGIFile);
 
-                                break;
-                            case "XSEW":
+            if (SourceWAVE == null)
+                return false;
 
-                                XSEW XSEWFile;
+            uint SourceRate = SourceWAVE.SampleRate;
+            SourceWAVE = WAVEHelper.ConvertFormat(SourceWAVE, SampleRate, Channels);
 
-                                switch (SCGIFile.Format)
-                                {
-                                    case "WAVE":
-                                        XSEWFile = XSEWHelper.ConvertToXSEW((WAVE) SCGIFile.SoundFile);
-                                        break;
-                                    case "FWSE":
-                                        XSEWFile = XSEWHelper.ConvertToXSEW(FWSEHelper.ConvertToWAVE((FWSE) SCGIFile.SoundFile));
-                                        break;
-                                    case "MADP":
-                                        XSEWFile = XSEWHelper.ConvertToXSEW(MCA3DSHelper.ConvertToWAVE((MCA3DS) SCGIFile.SoundFile));
-                                        break;
-                                    default:
-                                        continue;
-                                }
+            int LoopStart = WAVEHelper.ConvertSamplePosition(SCGIFile.LoopStart, SourceRate, SourceWAVE.SampleRate);
+            int LoopEnd = WAVEHelper.ConvertSamplePosition(SCGIFile.LoopEnd, SourceRate, SourceWAVE.SampleRate);
 
-                                XSEWHelper.WriteXSEW($"{BasePath}{SCGIFile.FileName}.xsew", XSEWFile, false);
+            switch (ConversionType)
+            {
+                case "WAVE":
+                    WAVEHelper.WriteWAVE($"{BasePath}{SCGIFile.FileName}.wav", SourceWAVE);
+                    break;
+                case "FWSE":
+                    FWSEHelper.WriteFWSE($"{BasePath}{SCGIFile.FileName}.fwse", FWSEHelper.ConvertToFWSE(SourceWAVE));
+                    break;
+                case "XSEW":
+                    XSEWHelper.WriteXSEW($"{BasePath}{SCGIFile.FileName}.xsew", XSEWHelper.ConvertToXSEW(SourceWAVE, 0, LoopStart, LoopEnd));
+                    break;
+                case "MCA":
+                    MCA3DS Template = null;
 
-                                break;
-                            case "MCA":
-                                MCA3DS MCAFile;
-    
-                                switch (SCGIFile.Format)
-                                {
-                                    case "WAVE":
-                                        MCAFile = MCA3DSHelper.ConvertToMCA((WAVE) SCGIFile.SoundFile, SCGIFile.LoopStart, SCGIFile.LoopEnd);
-                                        break;
-                                    case "FWSE":
-                                        MCAFile = MCA3DSHelper.ConvertToMCA(FWSEHelper.ConvertToWAVE((FWSE) SCGIFile.SoundFile), SCGIFile.LoopStart, SCGIFile.LoopEnd);
-                                        break;
-                                    case "XSEW":
-                                        MCAFile = MCA3DSHelper.ConvertToMCA(XSEWHelper.ConvertToWAVE((XSEW) SCGIFile.SoundFile), SCGIFile.LoopStart, SCGIFile.LoopEnd);
-                                        break;
-                                    default:
-                                        continue;
-                                }
-    
-                                MCA3DSHelper.WriteMCA($"{BasePath}{SCGIFile.FileName}.mca", MCAFile, false);
-    
-                                break;
+                    if (Templates != null)
+                    {
+                        string TemplatePath = Templates[SCGIFile.FileName].FirstOrDefault();
+
+                        if (TemplatePath == null)
+                            throw new MTFFormatException($"Skipping {SCGIFile.FileName}: There isn't any original {SCGIFile.FileName}.mca in the template folder.");
+
+                        Template = MCA3DSHelper.ReadMCA(TemplatePath);
+
+                        if (LoopStart < 0 && LoopEnd < 0)
+                        {
+                            LoopStart = WAVEHelper.ConvertSamplePosition(Template.LoopStart, (uint)Template.SampleRate, SourceWAVE.SampleRate);
+                            LoopEnd = WAVEHelper.ConvertSamplePosition(Template.LoopEnd, (uint)Template.SampleRate, SourceWAVE.SampleRate);
                         }
                     }
 
-                    XtraMessageBox.Show("Files converted successfully.", "Done!", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                }
+                    MCA3DSHelper.WriteMCA($"{BasePath}{SCGIFile.FileName}.mca", MCA3DSHelper.ConvertToMCA(SourceWAVE, Template, LoopStart, LoopEnd));
+                    break;
             }
+
+            return true;
         }
 
         private void ConversionType_IndexChanged(object sender, EventArgs e)
@@ -1460,53 +1546,32 @@ namespace MTF.SoundTool
             }
 
             string ConversionType = (ConversionTypeComboBox.SelectedItem as ListItem).SValue;
-            SoundConversionTextEdit.Text = $"Convert {ToConvertFiles.Count} files to: {ConversionType}";
+            string SampleRate = SampleRateComboBox.SelectedIndex > 0 ? $" {(SampleRateComboBox.SelectedItem as ListItem).Text}" : "";
+            string Channels = ChannelsComboBox.SelectedIndex > 0 ? $" {(ChannelsComboBox.SelectedItem as ListItem).Text}" : "";
+            SoundConversionTextEdit.Text = $"Convert {ToConvertFiles.Count} files to: {ConversionType}{SampleRate}{Channels}";
         }
 
         private void PlaySoundFile_Click(object sender, EventArgs e)
         {
-            if (ToConvertFiles == null)
+            if (ToConvertFiles == null || SoundGridView.FocusedRowHandle < 0)
                 return;
 
             SCGI SCGIFile = SoundGridView.GetRow(SoundGridView.FocusedRowHandle) as SCGI;
-            WAVE WAVEFile = null;
-
-            switch (SCGIFile.Format)
-            {
-                case "WAVE":
-                    WAVEFile = (WAVE) SCGIFile.SoundFile;
-                    break;
-                case "FWSE":
-                    WAVEFile = FWSEHelper.ConvertToWAVE((FWSE) SCGIFile.SoundFile);
-                    break;
-                case "XSEW":
-                    WAVEFile = XSEWHelper.ConvertToWAVE((XSEW) SCGIFile.SoundFile);
-                    break;
-                case "MADP":
-                    WAVEFile = MCA3DSHelper.ConvertToWAVE((MCA3DS) SCGIFile.SoundFile);
-                    break;
-            }
-
-            string WAVEFileDir = Directory.GetCurrentDirectory() + "/ToPlay.wav";
-            WAVEHelper.WriteWAVE(WAVEFileDir, WAVEFile, false);
-
-            MemoryStream MS = new MemoryStream(File.ReadAllBytes(WAVEFileDir));
-            File.Delete(WAVEFileDir);
-
-            AppSoundPlayer = new SoundPlayer(MS);
-            AppSoundPlayer.Stream = MS;
-            AppSoundPlayer.Load();
-            AppSoundPlayer.Play();
 
             SoundGridView.CloseEditor();
+
+            TogglePlayback(SCGIFile, () => GetSourceWAVE(SCGIFile));
         }
 
         private void RemoveSoundFile_Click(object sender, EventArgs e)
         {
-            if (ToConvertFiles == null)
+            if (ToConvertFiles == null || SoundGridView.FocusedRowHandle < 0)
                 return;
 
             SCGI SCGIFile = SoundGridView.GetRow(SoundGridView.FocusedRowHandle) as SCGI;
+            if (SCGIFile == Player.Source)
+                StopPlayback();
+
             ToConvertFiles.Remove(SCGIFile);
 
             if (ToConvertFiles.Count == 0)

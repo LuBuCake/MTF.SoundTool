@@ -13,15 +13,13 @@
 */
 
 using System;
-using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
-using System.Net;
-using System.Net.NetworkInformation;
 using System.Threading;
 using System.Threading.Tasks;
 using MTF.SoundTool.Updater.Database.Type;
+using MTF.SoundTool.Base.Helpers;
 using MTF.SoundTool.Updater.Helpers;
 using Spectre.Console;
 
@@ -29,15 +27,18 @@ namespace MTF.SoundTool.Updater
 {
     internal class Program
     {
+        static string ApplicationDirectory => AppDomain.CurrentDomain.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+
         static AppVersion _version = null;
 
         static string _log = "";
-        static bool _isdownloading = false;
-        static int _downloadprogresspercentage = 0;
+        static volatile bool _isdownloading = false;
+        static volatile int _downloadprogresspercentage = 0;
+        static Exception _downloaderror = null;
 
         static void CreateTestRequest()
         {
-            string AppDirectory = Directory.GetCurrentDirectory();
+            string AppDirectory = ApplicationDirectory;
             string UpdaterDirectory = AppDirectory + "/updater/";
 
             if (!Directory.Exists(UpdaterDirectory))
@@ -49,20 +50,6 @@ namespace MTF.SoundTool.Updater
             };
 
             Serializer.WriteDataFile(UpdaterDirectory + "updateapp.json", Serializer.Serialize(_version));
-        }
-
-        static bool TestConnection(string HostNameOrAddress, int Timeout = 1000)
-        {
-            try
-            {
-                Ping myPing = new Ping();
-                PingReply reply = myPing.Send(HostNameOrAddress, Timeout, new byte[32]);
-                return (reply.Status == IPStatus.Success);
-            }
-            catch (Exception)
-            {
-                return false;
-            }
         }
 
         static void WriteLine(string Message)
@@ -77,7 +64,7 @@ namespace MTF.SoundTool.Updater
 
         static void SaveLog()
         {
-            Serializer.WriteDataFile(Directory.GetCurrentDirectory() + "/Updater.log.txt", _log);
+            Serializer.WriteDataFile(ApplicationDirectory + "/Updater.log.txt", _log);
         }
 
         static void Main(string[] args)
@@ -95,7 +82,7 @@ namespace MTF.SoundTool.Updater
 
                 status.Status("Testing connection");
 
-                bool HasConnection = TestConnection("8.8.8.8");
+                bool HasConnection = WebHelper.TestConnection("https://raw.githubusercontent.com/LuBuCake/MTF.SoundTool/main/MTF.SoundTool/MTF.SoundTool.Versioning/MTF.SoundTool/latest.txt").GetAwaiter().GetResult();
 
                 if (!HasConnection)
                 {
@@ -110,7 +97,7 @@ namespace MTF.SoundTool.Updater
 
                 status.Status("Searching for update requests");
 
-                string AppDirectory = Directory.GetCurrentDirectory();
+                string AppDirectory = ApplicationDirectory;
                 string UpdaterDirectory = AppDirectory + "/updater/";
 
                 if (!Directory.Exists(UpdaterDirectory) || !File.Exists(UpdaterDirectory + "updateapp.json"))
@@ -132,15 +119,11 @@ namespace MTF.SoundTool.Updater
 
                 status.Status("Fetching data");
 
-                WebClient Downloader = new WebClient();
-                Downloader.DownloadProgressChanged += DownloadProgressChanged;
-                Downloader.DownloadFileCompleted += DownloadFileCompleted;
-                Downloader.DownloadFileAsync(new Uri(_version.FileRoute), UpdaterDirectory + "latest.zip");
+                _isdownloading = true;
+                DownloadUpdate(_version.FileRoute, UpdaterDirectory + "latest.zip");
 
                 WriteLine("Data fetched");
             });
-
-            _isdownloading = true;
 
             ProcessDownload().GetAwaiter().GetResult();
         }
@@ -157,13 +140,27 @@ namespace MTF.SoundTool.Updater
                     while (_isdownloading)
                     {
                         status.Status($"Downloading update {_downloadprogresspercentage}%");
+                        Thread.Sleep(100);
                     }
                 });
 
-                WriteLine("Download finished");
-
-                string AppDirectory = Directory.GetCurrentDirectory();
+                string AppDirectory = ApplicationDirectory;
                 string UpdaterDirectory = AppDirectory + "/updater/";
+
+                if (_downloaderror != null)
+                {
+                    WriteLine($"Download failed: {_downloaderror.Message}");
+                    status.Status("Exiting");
+
+                    if (Directory.Exists(UpdaterDirectory))
+                        Directory.Delete(UpdaterDirectory, true);
+
+                    SaveLog();
+                    Process.Start(AppDirectory + "/MTFSoundTool.exe");
+                    Environment.Exit(0);
+                }
+
+                WriteLine("Download finished");
 
                 if (!File.Exists(UpdaterDirectory + "latest.zip"))
                 {
@@ -188,19 +185,23 @@ namespace MTF.SoundTool.Updater
             });
         }
 
-        static void DownloadProgressChanged(object sender, DownloadProgressChangedEventArgs e)
+        static async void DownloadUpdate(string Url, string FilePath)
         {
-            _downloadprogresspercentage = e.ProgressPercentage;
-        }
+            try
+            {
+                await WebHelper.DownloadFile(Url, FilePath, new Progress<int>(Percentage => _downloadprogresspercentage = Percentage));
+            }
+            catch (Exception Ex)
+            {
+                _downloaderror = Ex;
+            }
 
-        static async void DownloadFileCompleted(object sender, AsyncCompletedEventArgs e)
-        {
-            await Task.Run(() => { _isdownloading = false; });
+            _isdownloading = false;
         }
 
         static async Task ExtractLatestPackage()
         {
-            string AppDirectory = Directory.GetCurrentDirectory() + Path.DirectorySeparatorChar;
+            string AppDirectory = ApplicationDirectory + Path.DirectorySeparatorChar;
             string ZipPath = AppDirectory + "/updater/latest.zip";
 
             using (ZipArchive archive = ZipFile.OpenRead(ZipPath))
@@ -208,6 +209,12 @@ namespace MTF.SoundTool.Updater
                 foreach (ZipArchiveEntry entry in archive.Entries)
                 {
                     string destinationPath = Path.GetFullPath(Path.Combine(AppDirectory, entry.FullName));
+
+                    if (!destinationPath.StartsWith(AppDirectory, StringComparison.OrdinalIgnoreCase))
+                    {
+                        WriteLine($"{entry.FullName} skipped: outside of the application folder");
+                        continue;
+                    }
 
                     if (destinationPath.EndsWith(Path.DirectorySeparatorChar.ToString()))
                     {

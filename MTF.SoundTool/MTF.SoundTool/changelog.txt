@@ -1,11 +1,209 @@
-1.0.0.0: Initial release.
-1.0.0.1: (SPC Module) Added "All Files" filter for the individual sound replacement routine.
-1.0.0.2: (STQ Module) Fixed the duration sample mode not chaging to integer.
-1.0.0.3: (App) Fixed null exception after trying to dispose the already disposed soundplayer object when opening an SPC file after having closed another.
-1.0.0.4: (STQ Module) Removed the sample mode and its conversions. The STQ file must carry the exact value of the samples otherwise the game will cut the sound.
-1.0.0.5: (Tool) DevExpress updated to 21.2 / (Updater) Is now a console application to prevent blobing two projects with DevExpress dependencies.
-1.0.0.6: (Tool) Added support for Lost Planet SPC files, requires aditional testing.
-1.0.0.7: (Tool) DevExpress updated to 23.1 / Added support for MADP (.mca) (RE The Mercenaries 3D and potentially other 3DS MT Framework games that also uses the version 3 of this format).
-1.0.0.8: (Tool) Hotfix for the MADP converter, should fix the coefficients out of place making the game read the audio file incorrectly.
-1.0.0.9: (Tool) Fixed a few oversights that could lead to exceptions when converting to WAVE files / Few adjustments made to the Sound Converter grid.
-1.0.0.10: (Tool) Fixed issues reated to stereo WAVE writing and loading / Added 2 new columns to the Sound Converter grid: "LoopStart" and "LoopEnd". These fields are only used when writing MADP (.mca) files.
+MT Framework Sound Tool - Changelog
+===================================
+
+Newest version first. Each change says which part of the tool it affects:
+
+  [SPC Editor]       the SPC Editor tab (.spc sound packs)
+  [STQ Editor]       the STQ Editor tab (.stq / .stqr music lists)
+  [Sound Converter]  the Sound Converter tab
+  [Formats]          sound formats, used by every tab
+  [App]              the tool in general
+  [Updater]          automatic updates
+
+
+1.0.0.11 - 2026-10-16
+---------------------
+
+Highlights
+  - New games: Monster Hunter Generations, Monster Hunter 3 Ultimate and
+    EX Troopers.
+  - The Great Ace Attorney Chronicles: stereo XSEW sounds now work.
+  - Convert any WAVE file straight away: the tool can now change the sample
+    rate and switch between mono and stereo for you, so there is no need to
+    prepare files in Audacity first.
+  - New "Sync with audio files" button in the STQ Editor: after replacing
+    music, durations and loops are filled in for you.
+  - MADP (.mca) files made by the tool sound much cleaner. If you converted
+    .mca files with an older version, convert them again from your original
+    WAVE files.
+  - Looped sounds keep their loop when you replace or convert them.
+
+Added
+  - [Formats] Monster Hunter Generations, Monster Hunter 3 Ultimate and
+    EX Troopers .mca files can be opened, played and converted to WAVE.
+  - [Sound Converter] When saving as MADP, you can pick a folder with the
+    original .mca files of the game. Each new file is then made to match its
+    original, which is required for Monster Hunter Generations, Monster
+    Hunter 3 Ultimate and EX Troopers. If you didn't set a loop, the loop of
+    the original is used.
+  - [Sound Converter] New sample rate and channels options next to
+    "Save as". Use them to change the sample rate (22050 to 48000 Hz) or to
+    turn a sound into mono or stereo while converting. This also works from
+    WAVE to WAVE, and loops are adjusted automatically.
+  - [Sound Converter] Stereo files can now be saved as FWSE by choosing
+    "Mono".
+  - [Formats] More kinds of WAVE files are accepted: 8, 24 and 32 bit, and
+    32/64 bit float (common in Audacity and other editors).
+  - [Formats] Stereo XSEW files (The Great Ace Attorney Chronicles) can be
+    opened, played, converted and created. Files with the .724DF879
+    extension can be loaded without renaming them.
+  - [SPC Editor] [Sound Converter] Sounds can be paused: while a sound is
+    playing, its Play button turns into a Pause button. Click it again to
+    continue, or play another sound to switch.
+  - [Sound Converter] Drag and drop files onto the list to load them.
+  - [Sound Converter] Load FWSE, XSEW, MADP and WAVE files together in one
+    go. The tool recognizes each file by its content, so the extension
+    doesn't matter.
+  - [Sound Converter] Loops of loaded FWSE and XSEW files are shown in the
+    list and kept when converting to another format.
+  - [STQ Editor] "Sync with audio files": choose the folder with your audio
+    files and the tool updates the duration, channels, sample rate and loops
+    of every entry. Works with .sngw, .ogg, .mca, .wav, .xsew and .fwse.
+  - [STQ Editor] RE The Mercenaries 3D, Monster Hunter 3 Ultimate (.stq) and
+    Monster Hunter Generations (.stqr) are supported.
+  - [SPC Editor] Replacing a looped sound in Resident Evil 5 or Resident
+    Evil 6 keeps its loop.
+
+Changed
+  - [App] Folder selection now uses the regular Windows Explorer window, so
+    you can paste a path, and it remembers the last folder you used.
+  - [App] Long tasks (loading, saving, extracting, replacing many sounds,
+    syncing) no longer freeze the window. Progress is shown in the title bar
+    and any problems are listed together at the end, instead of one message
+    per file.
+  - [App] Your Dark/Light theme choice is kept after updates.
+  - [App] The tool works correctly when opened from any shortcut.
+  - [App] Files can be loaded even while they are open in another program.
+  - [Formats] WAVE files saved by Audacity, Reaper and other editors load
+    without problems. Unsupported WAVE files show a clear message.
+  - [Formats] XSEW files made by the tool sound cleaner.
+  - [Formats] XSEW and MADP files made by the tool are now even closer to the
+    original game files.
+  - [Sound Converter] "Save as" always shows every format.
+  - [SPC Editor] "Replace multiple sounds" accepts files with any extension,
+    as long as each file is named after the sound number.
+  - [STQ Editor] Files opened as .stqr are saved as .stqr.
+  - [STQ Editor] Mega Man 11 STQ files show a "not supported" message
+    instead of saying the file is broken.
+  - [Updater] Updates work on more networks and on older Windows versions.
+
+Fixed
+  - [Formats] MADP (.mca) files made by the tool had audible noise.
+  - [Formats] MADP: the end of a sound could turn silent, and stereo files
+    had a short silence added at the end.
+  - [Formats] FWSE and XSEW sounds converted to WAVE could play at the wrong
+    speed and pitch.
+  - [Formats] FWSE sounds converted to WAVE had a tiny extra bit at the end.
+  - [SPC Editor] "Replace multiple sounds" (Resident Evil 6) refused XSEW
+    files exported by the tool itself.
+  - [SPC Editor] Clicking Play, Extract or Replace without selecting a sound
+    closed the tool.
+  - [STQ Editor] Clearing the Path of an entry closed the tool.
+  - [STQ Editor] Editing a cell could rename entries whose name has a
+    hyphen (-).
+  - [STQ Editor] Names with accents or other special characters could break
+    the file. Those characters are now removed automatically.
+  - [STQ Editor] Saving a file without editing anything could still change
+    some sample rate values. Values you don't touch now stay the same.
+  - [STQ Editor] Some Monster Hunter 3 Ultimate loop values were changed by
+    mistake.
+  - [Updater] Newer versions could be mistaken for older ones.
+  - [Updater] A failed download is now reported and the tool opens again.
+  - [Updater] The updater could freeze, and used a lot of CPU while waiting.
+
+Good to know
+  - Please install this update: older versions can't recognize some future
+    version numbers, so they would miss later updates.
+
+
+1.0.0.10 - 2025-06-11
+---------------------
+
+Added
+  - [Sound Converter] "Loop Start" and "Loop End" columns. They are used when
+    saving MADP (.mca) files.
+
+Fixed
+  - [Formats] Problems when saving and loading stereo WAVE files.
+
+
+1.0.0.9 - 2025-06-09
+--------------------
+
+Changed
+  - [Sound Converter] Small adjustments to the list.
+
+Fixed
+  - [Formats] A few errors when converting to WAVE.
+
+
+1.0.0.8 - 2025-06-08
+--------------------
+
+Fixed
+  - [Formats] MADP files made by the tool were played incorrectly by the
+    game.
+
+
+1.0.0.7 - 2025-06-08
+--------------------
+
+Added
+  - [Formats] MADP (.mca) support for RE The Mercenaries 3D and other 3DS
+    MT Framework games.
+
+Changed
+  - [App] Interface components updated.
+
+
+1.0.0.6 - 2022-05-12
+--------------------
+
+Added
+  - [SPC Editor] Lost Planet SPC files (still being tested).
+
+Fixed
+  - [App] Wrong text shown in a text box when the tool starts.
+
+
+1.0.0.5 - 2022-04-25
+--------------------
+
+Changed
+  - [App] Interface components updated.
+  - [Updater] The updater is now much smaller.
+
+
+1.0.0.4 - 2021-10-07
+--------------------
+
+Removed
+  - [STQ Editor] The duration "sample mode". Durations must be the exact
+    number of samples, otherwise the game cuts the sound.
+
+
+1.0.0.3 - 2021-10-06
+--------------------
+
+Fixed
+  - [SPC Editor] Error when opening an SPC file after closing another one.
+
+
+1.0.0.2 - 2021-10-06
+--------------------
+
+Fixed
+  - [STQ Editor] The duration sample mode did not switch to whole numbers.
+
+
+1.0.0.1 - 2021-10-06
+--------------------
+
+Added
+  - [SPC Editor] "All Files" option when replacing a single sound.
+
+
+1.0.0.0 - 2021-09-29
+--------------------
+
+  - First release.

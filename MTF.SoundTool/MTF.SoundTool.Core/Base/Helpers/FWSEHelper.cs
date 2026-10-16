@@ -12,12 +12,10 @@
     along with MTF Sound Tool. If not, see <https://www.gnu.org/licenses/>6.
 */
 
-using DevExpress.XtraEditors;
 using MTF.SoundTool.Base.Types;
 using System;
 using System.IO;
 using System.Linq;
-using System.Windows.Forms;
 
 namespace MTF.SoundTool.Base.Helpers
 {
@@ -119,6 +117,80 @@ namespace MTF.SoundTool.Base.Helpers
             return Result.Select(i => (byte)i).ToArray();
         }
 
+        private const int LoopCrossfadeSamples = 32;
+
+        private static int[] GetDecoderAccumulators(byte[] FWSEData, out int[] StepIndexes)
+        {
+            int[] Accumulators = new int[FWSEData.Length * 2 + 1];
+            StepIndexes = new int[Accumulators.Length];
+
+            int sample_decoded_last = 0;
+            int step_index = 0;
+            int state_index = 1;
+
+            foreach (var FWSENibble in FWSEData)
+            {
+                IMA_MTF_ExpandNibble(FWSENibble, 4, ref sample_decoded_last, ref step_index);
+                Accumulators[state_index] = sample_decoded_last;
+                StepIndexes[state_index] = step_index;
+                state_index++;
+
+                IMA_MTF_ExpandNibble(FWSENibble, 0, ref sample_decoded_last, ref step_index);
+                Accumulators[state_index] = sample_decoded_last;
+                StepIndexes[state_index] = step_index;
+                state_index++;
+            }
+
+            return Accumulators;
+        }
+
+        public static int GetLoopStart(FWSE FWSEFile) => FWSEFile.InfoData != null && FWSEFile.InfoData.Length >= 8 ? BitConverter.ToInt32(FWSEFile.InfoData, 0) : -1;
+
+        public static int GetLoopEnd(FWSE FWSEFile) => FWSEFile.InfoData != null && FWSEFile.InfoData.Length >= 8 ? BitConverter.ToInt32(FWSEFile.InfoData, 4) : -1;
+
+        public static bool HasLoop(FWSE FWSEFile) => GetLoopStart(FWSEFile) >= 0;
+
+        public static void ClampLoop(int Samples, ref int LoopStart, ref int LoopEnd)
+        {
+            LoopEnd = Math.Min(LoopEnd, Samples - LoopCrossfadeSamples - 1);
+
+            if (LoopStart < 0 || LoopStart >= LoopEnd)
+            {
+                LoopStart = -1;
+                LoopEnd = -1;
+            }
+        }
+
+        public static byte[] CreateInfoData(byte[] FWSEData, int LoopStart = -1, int LoopEnd = -1)
+        {
+            byte[] InfoData = (byte[])GetDefaultInfoData().Clone();
+
+            bool Looped = LoopStart >= 0 && LoopEnd > LoopStart;
+            int Start = Looped ? LoopStart : -1;
+            int End = Looped ? LoopEnd : -1;
+
+            int[] Accumulators = GetDecoderAccumulators(FWSEData, out int[] StepIndexes);
+            int LastState = Accumulators.Length - 1;
+
+            int ResumeState = Math.Min(Start + LoopCrossfadeSamples, LastState);
+
+            BitConverter.GetBytes(Start).CopyTo(InfoData, 0x00);
+            BitConverter.GetBytes(End).CopyTo(InfoData, 0x04);
+            BitConverter.GetBytes(Accumulators[ResumeState]).CopyTo(InfoData, 0x08);
+            BitConverter.GetBytes(StepIndexes[ResumeState]).CopyTo(InfoData, 0x20);
+
+            for (int i = Looped ? 0 : 1; i < LoopCrossfadeSamples; i++)
+            {
+                long EndAccumulator = Accumulators[Math.Min(End + 1 + i, LastState)];
+                long StartAccumulator = Accumulators[Math.Min(Start + 1 + i, LastState)];
+                int Crossfade = (int)(EndAccumulator + (StartAccumulator - EndAccumulator) * i / LoopCrossfadeSamples);
+
+                BitConverter.GetBytes(Crossfade).CopyTo(InfoData, 0x38 + i * 4);
+            }
+
+            return InfoData;
+        }
+
         private static byte[] DefaultInfoData { get; set; }
 
         public static byte[] GetDefaultInfoData(int Size = 992)
@@ -151,15 +223,20 @@ namespace MTF.SoundTool.Base.Helpers
             return DefaultInfoData;
         }
 
-        public static bool ValidadeFWSEFile(string FilePath, string FileName)
+        public static bool ValidadeFWSEFile(string FilePath) => ValidadeFWSEFile(FilePath, out _);
+
+        public static bool ValidadeFWSEFile(string FilePath, out string Error)
         {
-            using (FileStream FS = new FileStream(FilePath, FileMode.Open))
+            string FileName = Path.GetFileName(FilePath);
+            Error = null;
+
+            using (FileStream FS = new FileStream(FilePath, FileMode.Open, FileAccess.Read))
             {
                 using (BinaryReader BR = new BinaryReader(FS))
                 {
                     if (FS.Length < 16)
                     {
-                        XtraMessageBox.Show($"Error reading {FileName}: The file stream is too short to be a FWSE file.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        Error = $"Error reading {FileName}: The file stream is too short to be a FWSE file.";
                         return false;
                     }
 
@@ -169,28 +246,28 @@ namespace MTF.SoundTool.Base.Helpers
 
                     if (Format != "FWSE")
                     {
-                        XtraMessageBox.Show($"Error reading {FileName}: Incorrect file format, the header must start with the extension string.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        Error = $"Error reading {FileName}: Incorrect file format, the header must start with the extension string.";
                         return false;
                     }
 
                     int Version = BR.ReadInt32();
                     if (Version != (int)FWSEVersion.MTF2)
                     {
-                        XtraMessageBox.Show($"Error reading {FileName}: Unsupported file version, only the MT Framework 2.0 version is currently supported.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        Error = $"Error reading {FileName}: Unsupported file version, only the MT Framework 2.0 version is currently supported.";
                         return false;
                     }
 
                     int FileSize = BR.ReadInt32();
                     if (FileSize < FS.Length)
                     {
-                        XtraMessageBox.Show($"Error reading {FileName}: It's total length doesn't match what is registered inside of it.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        Error = $"Error reading {FileName}: It's total length doesn't match what is registered inside of it.";
                         return false;
                     }
 
                     int HeaderSize = BR.ReadInt32();
                     if (HeaderSize != 1024)
                     {
-                        XtraMessageBox.Show($"Error reading {FileName}: Unsupported file header, please refer to a valid RE5 FWSE file.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        Error = $"Error reading {FileName}: Unsupported file header, please refer to a valid RE5 FWSE file.";
                         return false;
                     }
 
@@ -199,14 +276,16 @@ namespace MTF.SoundTool.Base.Helpers
             }
         }
 
-        public static FWSE ReadFWSE(string FilePath, string FileName, int Index = 0)
+        public static FWSE ReadFWSE(string FilePath, int Index = 0)
         {
-            if (!ValidadeFWSEFile(FilePath, FileName))
-                return null;
+            string FileName = Path.GetFileName(FilePath);
+
+            if (!ValidadeFWSEFile(FilePath, out string Error))
+                throw new MTFFormatException(Error);
 
             try
             {
-                using (FileStream FS = new FileStream(FilePath, FileMode.Open))
+                using (FileStream FS = new FileStream(FilePath, FileMode.Open, FileAccess.Read))
                 {
                     using (BinaryReader BR = new BinaryReader(FS))
                     {
@@ -233,14 +312,13 @@ namespace MTF.SoundTool.Base.Helpers
                     }
                 }
             }
-            catch (Exception)
+            catch (Exception Ex)
             {
-                XtraMessageBox.Show($"Error reading {FileName}: File seems to be corrupted, please refer to a valid FWSE file when using this tool.", "Ops!", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return null;
+                throw new MTFCorruptedFileException($"Error reading {FileName}: File seems to be corrupted, please refer to a valid FWSE file when using this tool.", Ex);
             }
         }
 
-        public static void WriteFWSE(string FilePath, FWSE FWSEFile, bool MessageBox = true)
+        public static void WriteFWSE(string FilePath, FWSE FWSEFile)
         {
             using (FileStream FS = new FileStream(FilePath, FileMode.Create))
             {
@@ -256,9 +334,6 @@ namespace MTF.SoundTool.Base.Helpers
                     BW.Write(FWSEFile.BitsPerSample);
                     BW.Write(FWSEFile.InfoData);
                     BW.Write(FWSEFile.SoundData);
-
-                    if (MessageBox)
-                        XtraMessageBox.Show("FWSE file written sucessfully!", "Done!", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
             }
         }
@@ -274,24 +349,32 @@ namespace MTF.SoundTool.Base.Helpers
             WAVEFile.Subchunk1Size = 16;
             WAVEFile.AudioFormat = 1;
             WAVEFile.NumChannels = 1;
-            WAVEFile.SampleRate = 48000;
+            WAVEFile.SampleRate = FWSEFile.SampleRate > 0 ? (uint)FWSEFile.SampleRate : 48000;
             WAVEFile.BitsPerSample = 16;
 
             WAVEFile.ByteRate = WAVEFile.SampleRate * WAVEFile.NumChannels * WAVEFile.BitsPerSample / 8;
             WAVEFile.BlockAlign = (ushort)(WAVEFile.NumChannels * WAVEFile.BitsPerSample / 8);
 
+            short[] Decoded = DecodeFWSE(FWSEFile.SoundData);
+
+            if (FWSEFile.Samples > 0 && FWSEFile.Samples < Decoded.Length)
+                Decoded = Decoded.Take(FWSEFile.Samples).ToArray();
+
             WAVEFile.Subchunk2ID = "data";
-            WAVEFile.Subchunk2Size = (uint)(FWSEFile.SoundData.Length * 2) * WAVEFile.NumChannels * WAVEFile.BitsPerSample / 8;
-            WAVEFile.Subchunk2Data = DecodeFWSE(FWSEFile.SoundData);
+            WAVEFile.Subchunk2Data = Decoded;
+            WAVEFile.Subchunk2Size = (uint)Decoded.Length * WAVEFile.BlockAlign;
 
             WAVEFile.ChunkSize = 4 + 8 + WAVEFile.Subchunk1Size + 8 + WAVEFile.Subchunk2Size;
 
             return WAVEFile;
         }
 
-        public static FWSE ConvertToFWSE(WAVE WAVEFile, int Index = 0)
+        public static FWSE ConvertToFWSE(WAVE WAVEFile, FWSE ReplacedFile) => ConvertToFWSE(WAVEFile, ReplacedFile.Index, GetLoopStart(ReplacedFile), GetLoopEnd(ReplacedFile));
+
+        public static FWSE ConvertToFWSE(WAVE WAVEFile, int Index = 0, int LoopStart = -1, int LoopEnd = -1)
         {
             byte[] FWSEData = EncodeFWSE(WAVEFile.Subchunk2Data);
+            ClampLoop(FWSEData.Length * 2, ref LoopStart, ref LoopEnd);
 
             FWSE FWSEFile = new FWSE(Index);
 
@@ -303,7 +386,7 @@ namespace MTF.SoundTool.Base.Helpers
             FWSEFile.Samples = FWSEData.Length * 2;
             FWSEFile.SampleRate = (int)WAVEFile.SampleRate;
             FWSEFile.BitsPerSample = 16;
-            FWSEFile.InfoData = GetDefaultInfoData();
+            FWSEFile.InfoData = CreateInfoData(FWSEData, LoopStart, LoopEnd);
             FWSEFile.SoundData = FWSEData;
 
             FWSEFile.DurationSpan = TimeSpan.FromSeconds((double)FWSEFile.Samples / FWSEFile.SampleRate);

@@ -12,30 +12,16 @@
     along with MTF Sound Tool. If not, see <https://www.gnu.org/licenses/>6.
 */
 
-using System;
-using System.Net.NetworkInformation;
-
-namespace MTF.SoundTool.Base.Helpers
+namespace MTF.SoundTool.Base.Types
 {
-    public static class Utility
+    public class SoundInfo
     {
-        public static bool TestConnection(string HostNameOrAddress, int Timeout = 1000)
-        {
-            try
-            {
-                Ping myPing = new Ping();
-                PingReply reply = myPing.Send(HostNameOrAddress, Timeout, new byte[32]);
-                return (reply.Status == IPStatus.Success);
-            }
-            catch (Exception)
-            {
-                return false;
-            }
-        }
-
-        public static int Clamp(int Value, int Min, int Max)
-        {
-            return Value < Min ? Min : Value > Max ? Max : Value;
-        }
+        public string Format { get; set; }
+        public int Samples { get; set; }
+        public int Channels { get; set; }
+        public int SampleRate { get; set; }
+        public bool HasLoopInfo { get; set; }
+        public int LoopStart { get; set; } = -1;
+        public int LoopEnd { get; set; } = -1;
     }
 }

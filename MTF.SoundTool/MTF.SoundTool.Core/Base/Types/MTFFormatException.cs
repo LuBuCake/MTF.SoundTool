@@ -12,26 +12,19 @@
     along with MTF Sound Tool. If not, see <https://www.gnu.org/licenses/>6.
 */
 
+using System;
+
 namespace MTF.SoundTool.Base.Types
 {
-    public class STRQEntry
+    public class MTFFormatException : Exception
     {
-        public int Index { get; set; }
-        public int FileNamePos { get; set; }
-        public string Name { get; set; }
-        public string Path { get; set; }
-        public int FileSize { get; set; }
-        public int Duration { get; set; }
-        public int Channels { get; set; }
-        public int SampleRate { get; set; }
-        public int LoopStart { get; set; }
-        public int LoopEnd { get; set; }
+        public MTFFormatException(string Message) : base(Message) { }
 
-        // MT Framework 2.0
-        public int UnknownData1 { get; set; }
-        public int UnknownData2 { get; set; }
+        public MTFFormatException(string Message, Exception InnerException) : base(Message, InnerException) { }
+    }
 
-        // UMVC3
-        public int UnknownData3 { get; set; }
+    public class MTFCorruptedFileException : MTFFormatException
+    {
+        public MTFCorruptedFileException(string Message, Exception InnerException) : base(Message, InnerException) { }
     }
 }
