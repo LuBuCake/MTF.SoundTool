@@ -108,12 +108,13 @@ namespace MTF.SoundTool.Tests
         {
             STRQ RE5 = new STRQ { Version = (int)STRQVersion.RE5 };
             STRQ Merc3D = new STRQ { Version = (int)STRQVersion.MERC3D };
-            SoundInfo Ogg = new SoundInfo { Samples = 1000, Channels = 2, SampleRate = 44100 };
-            SoundInfo MCA = new SoundInfo { Samples = 2000, Channels = 1, SampleRate = 32000, HasLoopInfo = true, LoopStart = 10, LoopEnd = 1990 };
+            SoundInfo Ogg = new SoundInfo { Format = OggHelper.OGG, FileSize = 700, Samples = 1000, Channels = 2, SampleRate = 44100 };
+            SoundInfo MCA = new SoundInfo { Format = SoundFormatHelper.MADP, FileSize = 900, Samples = 2000, Channels = 1, SampleRate = 32000, HasLoopInfo = true, LoopStart = 10, LoopEnd = 1990 };
 
             STRQEntry RE5Entry = new STRQEntry { Duration = 1, Channels = 1, SampleRate = 48000, LoopStart = -1, LoopEnd = -1 };
             Assert.True(STRQHelper.ApplySoundInfo(RE5, RE5Entry, Ogg));
             Assert.Equal(1000, RE5Entry.Duration);
+            Assert.Equal(700, RE5Entry.FileSize);
             Assert.Equal(2, RE5Entry.Channels);
             Assert.Equal(48000, RE5Entry.SampleRate);
             Assert.Equal(-1, RE5Entry.LoopStart);
@@ -123,6 +124,11 @@ namespace MTF.SoundTool.Tests
             Assert.True(STRQHelper.ApplySoundInfo(Merc3D, MercEntry, MCA));
             Assert.Equal(10, MercEntry.LoopStart);
             Assert.Equal(1990, MercEntry.LoopEnd);
+            Assert.Equal(900, MercEntry.FileSize);
+
+            STRQEntry WaveEntry = new STRQEntry { FileSize = 123 };
+            STRQHelper.ApplySoundInfo(RE5, WaveEntry, new SoundInfo { Format = SoundFormatHelper.WAVE, FileSize = 5000, Samples = 1000, Channels = 1 });
+            Assert.Equal(123, WaveEntry.FileSize);
         }
     }
 }

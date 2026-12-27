@@ -174,6 +174,34 @@ namespace MTF.SoundTool.Tests
         }
 
         [Fact]
+        public void STRQFiles_RE5AddAndRemoveIsByteIdentical()
+        {
+            CheckAll(GetFiles(".stq").Where(x => STRQHelper.ValidadeSTRQFile(x)), (FilePath, Temp) =>
+            {
+                STRQ STRQFile = STRQHelper.ReadSTRQ(FilePath);
+
+                if (STRQFile.Version != (int)STRQVersion.RE5)
+                    return;
+
+                Assert.NotNull(STRQFile.Requests);
+
+                string OutputPath = Temp.File("output.stq");
+                STRQEntry Entry = STRQHelper.AddEntry(STRQFile, @"sound\bgm\", "mtf_new_sound", new SoundInfo { Format = OggHelper.OGG, FileSize = 5000, Samples = 48000, Channels = 1 });
+                STRQRequest Request = STRQHelper.AddRequest(STRQFile);
+                STRQHelper.AssignSound(STRQFile, Request, Entry.Index);
+                STRQHelper.WriteSTRQ(OutputPath, STRQFile);
+
+                STRQFile = STRQHelper.ReadSTRQ(OutputPath);
+                Assert.Equal("mtf_new_sound", STRQFile.STRQEntries[STRQFile.Requests.Last().SoundIndex].Name);
+
+                STRQHelper.RemoveRequests(STRQFile, new[] { STRQFile.Requests.Last() });
+                Assert.Equal(0, STRQHelper.RemoveEntries(STRQFile, new[] { STRQFile.STRQEntries.Last() }));
+                STRQHelper.WriteSTRQ(OutputPath, STRQFile);
+                AssertSameBytes(FilePath, OutputPath);
+            });
+        }
+
+        [Fact]
         public void STRQFiles_SyncWithAudioReproducesOriginal()
         {
             string Folders = Environment.GetEnvironmentVariable(ReferenceFilesVariable) ?? "";

@@ -27,5 +27,9 @@ namespace MTF.SoundTool.Base.Types
         public int Entries { get; set; }
         public byte[] HeaderData { get; set; }
         public byte[] UnknownData { get; set; }
+
+        // RE5
+        public List<STRQRequest> Requests { get; set; }
+        public byte[] SpeakerData { get; set; }
     }
 }

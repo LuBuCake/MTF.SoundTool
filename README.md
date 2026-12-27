@@ -25,7 +25,7 @@ Open, play, convert and replace the sounds and music of Capcom's [MT Framework](
 ## Features
 
 * **SPC Editor**: play, extract and replace the sound effects inside .spc packs (Resident Evil 5/6). Replace one sound or many at once; looped sounds keep their loop.
-* **STQ Editor**: edit the music lists that tell the game the length, channels, sample rate and loop points of each song. **Sync with audio files** fills everything in automatically from a folder of songs (.sngw, .ogg, .mca, .wav, .xsew, .fwse).
+* **STQ Editor**: edit the music lists that tell the game the length, channels, sample rate and loop points of each song. **Sync with audio files** fills everything in automatically from a folder of songs (.sngw, .ogg, .mca, .wav, .xsew, .fwse). For Resident Evil 5 you can also add new sounds and choose when the game plays them.
 * **Sound Converter**: convert between WAVE, FWSE, XSEW and MADP (.mca), many files at once.
   * Change the sample rate and switch between mono and stereo while converting.
   * Accepts most WAVE files (8/16/24/32 bit and float), mixed formats in the same list, and drag and drop.

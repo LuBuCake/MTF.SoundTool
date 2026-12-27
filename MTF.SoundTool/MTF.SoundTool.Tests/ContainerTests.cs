@@ -316,6 +316,136 @@ namespace MTF.SoundTool.Tests
             }
         }
 
+        private static byte[] BuildRE5Requests(byte[] SpeakerData, params int[] SoundIndexes)
+        {
+            EntrySpec[] Entries = SampleEntries();
+            int RequestStart = 0x3C + Entries.Length * 24;
+            int RequestEnd = RequestStart + SoundIndexes.Length * STRQRequest.Size;
+            int SpeakerStart = (RequestEnd + 15) / 16 * 16;
+            byte[] Tables = new byte[SpeakerStart - RequestStart + SpeakerData.Length];
+
+            for (int i = 0; i < SoundIndexes.Length; i++)
+            {
+                STRQRequest Request = new STRQRequest();
+                Request.RequestNumber = (ushort)i;
+                Request.SoundIndex = SoundIndexes[i];
+                Request.Command = SoundIndexes[i] >= 0 ? (int)STRQCommand.Play : (int)STRQCommand.None;
+                Request.Volume = (short)(SoundIndexes[i] >= 0 ? 50 + i : 0);
+                Request.Group1 = 13;
+                Request.Group2 = 1;
+                Request.Link = -1;
+                Request.Data.CopyTo(Tables, i * STRQRequest.Size);
+            }
+
+            SpeakerData.CopyTo(Tables, SpeakerStart - RequestStart);
+
+            byte[] Result = BuildSTRQ("STRQ", (int)STRQVersion.RE5, 0x3C, false, false, Tables, Entries);
+            int[] Header = { SoundIndexes.Length, SpeakerData.Length / 12, 0, 0, 0, 0x3C, RequestStart, -1, SpeakerStart, SpeakerStart + SpeakerData.Length, SpeakerStart + SpeakerData.Length, SpeakerStart + SpeakerData.Length };
+            Buffer.BlockCopy(Header, 0, Result, 0x0C, Header.Length * 4);
+
+            return Result;
+        }
+
+        private static readonly SoundInfo NewSound = new SoundInfo { Format = OggHelper.OGG, FileSize = 5000, Samples = 48000, Channels = 1, SampleRate = 48000 };
+
+        [Theory]
+        [InlineData(0)]
+        [InlineData(24)]
+        public void RE5Requests_AddAndRemoveRestoresOriginal(int SpeakerSize)
+        {
+            using (TempDirectory Temp = new TempDirectory())
+            {
+                byte[] SpeakerData = Enumerable.Range(1, SpeakerSize).Select(x => (byte)x).ToArray();
+                byte[] Original = BuildRE5Requests(SpeakerData, 0, 1, -1);
+                STRQ STRQFile = ReadBytes(Temp, Original);
+
+                Assert.Equal(3, STRQFile.Requests.Count);
+                Assert.Equal(SpeakerData, STRQFile.SpeakerData);
+                Assert.Equal(Original, WriteBytes(Temp, STRQFile));
+
+                STRQEntry Entry = STRQHelper.AddEntry(STRQFile, @"sound\bgm\voice\", "vo_new", NewSound);
+                STRQRequest Request = STRQHelper.AddRequest(STRQFile);
+                STRQHelper.AssignSound(STRQFile, Request, Entry.Index);
+
+                STRQ Result = ReadBytes(Temp, WriteBytes(Temp, STRQFile), "edited.stq");
+
+                Assert.Equal(3, Result.Entries);
+                Assert.Equal("vo_new", Result.STRQEntries[2].Name);
+                Assert.Equal(@"sound\bgm\voice\", Result.STRQEntries[2].Path);
+                Assert.Equal(5000, Result.STRQEntries[2].FileSize);
+                Assert.Equal(-1, Result.STRQEntries[2].LoopStart);
+                Assert.Equal(4, Result.Requests.Count);
+                Assert.Equal(3, Result.Requests[3].RequestNumber);
+                Assert.Equal(2, Result.Requests[3].SoundIndex);
+                Assert.Equal((int)STRQCommand.Play, Result.Requests[3].Command);
+                Assert.Equal(51, Result.Requests[3].Volume);
+                Assert.Equal(SpeakerData, Result.SpeakerData);
+
+                Assert.Equal(0, STRQHelper.RemoveRequests(Result, new[] { Result.Requests[3] }));
+                Assert.Equal(0, STRQHelper.RemoveEntries(Result, new[] { Result.STRQEntries[2] }));
+                Assert.Equal(Original, WriteBytes(Temp, Result));
+            }
+        }
+
+        [Fact]
+        public void RE5Requests_RemovingSoundSilencesAndReindexes()
+        {
+            using (TempDirectory Temp = new TempDirectory())
+            {
+                STRQ STRQFile = ReadBytes(Temp, BuildRE5Requests(new byte[0], 0, 1, 0));
+
+                Assert.Equal(2, STRQHelper.RemoveEntries(STRQFile, new[] { STRQFile.STRQEntries[0] }));
+
+                STRQ Result = ReadBytes(Temp, WriteBytes(Temp, STRQFile), "edited.stq");
+
+                Assert.Equal("vo_b02", Result.STRQEntries.Single().Name);
+                Assert.Equal(new[] { -1, 0, -1 }, Result.Requests.Select(x => x.SoundIndex));
+                Assert.Equal(new[] { 0, 1, 0 }, Result.Requests.Select(x => x.Command));
+            }
+        }
+
+        [Fact]
+        public void RE5Requests_RemovingFromTheMiddleKeepsPositions()
+        {
+            using (TempDirectory Temp = new TempDirectory())
+            {
+                STRQ STRQFile = ReadBytes(Temp, BuildRE5Requests(new byte[0], 0, 1, 0, 1));
+
+                Assert.Equal(1, STRQHelper.RemoveRequests(STRQFile, new[] { STRQFile.Requests[1], STRQFile.Requests[3] }));
+                Assert.Equal(new[] { 0, 1, 2 }, STRQFile.Requests.Select(x => (int)x.RequestNumber));
+                Assert.True(STRQFile.Requests[1].IsSilent);
+                Assert.Equal(-1, STRQFile.Requests[1].SoundIndex);
+            }
+        }
+
+        [Fact]
+        public void AddEntry_RejectsDuplicates()
+        {
+            using (TempDirectory Temp = new TempDirectory())
+            {
+                STRQ STRQFile = ReadBytes(Temp, BuildRE5Requests(new byte[0], 0, 1));
+
+                Assert.Null(STRQHelper.AddEntry(STRQFile, @"sound\bgm\", "BGM_A01", NewSound));
+                Assert.Equal(2, STRQFile.STRQEntries.Count);
+            }
+        }
+
+        [Fact]
+        public void Requests_AreOnlyReadFromRE5()
+        {
+            using (TempDirectory Temp = new TempDirectory())
+                Assert.Null(ReadBytes(Temp, BuildSTRQ("STRQ", (int)STRQVersion.RE6, 0x3C, false, false, new byte[164], SampleEntries())).Requests);
+        }
+
+        [Theory]
+        [InlineData(@"C:\game\nativePC_MT\sound\bgm\vo\a.sngw", @"sound\bgm\vo\")]
+        [InlineData(@"C:\sound\mod\Sound\bgm\a.sngw", @"Sound\bgm\")]
+        [InlineData(@"C:\music\a.sngw", null)]
+        public void GetGamePath_StartsAtTheLastSoundFolder(string FilePath, string Expected)
+        {
+            Assert.Equal(Expected, STRQHelper.GetGamePath(FilePath));
+        }
+
         [Fact]
         public void ValidadeSTRQFile_RejectsMegaMan11()
         {

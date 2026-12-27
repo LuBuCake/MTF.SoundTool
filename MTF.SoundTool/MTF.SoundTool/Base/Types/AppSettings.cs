@@ -21,5 +21,6 @@ namespace MTF.SoundTool.Base.Types
 
         public string Palette { get; set; } = DarkPalette;
         public string LastFolder { get; set; }
+        public string LastFileFolder { get; set; }
     }
 }

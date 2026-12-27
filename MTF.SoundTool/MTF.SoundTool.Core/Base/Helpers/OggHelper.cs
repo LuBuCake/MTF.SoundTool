@@ -31,6 +31,7 @@ namespace MTF.SoundTool.Base.Helpers
 
             SoundInfo Info = new SoundInfo();
             Info.Format = OGG;
+            Info.FileSize = Data.Length;
 
             long LastGranule = -1;
             int Position = 0;

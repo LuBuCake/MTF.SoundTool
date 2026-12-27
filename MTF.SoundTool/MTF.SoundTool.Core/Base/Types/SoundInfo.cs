@@ -17,6 +17,7 @@ namespace MTF.SoundTool.Base.Types
     public class SoundInfo
     {
         public string Format { get; set; }
+        public int FileSize { get; set; }
         public int Samples { get; set; }
         public int Channels { get; set; }
         public int SampleRate { get; set; }

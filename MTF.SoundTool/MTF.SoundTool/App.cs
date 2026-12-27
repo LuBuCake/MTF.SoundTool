@@ -13,13 +13,17 @@
 */
 
 using DevExpress.LookAndFeel;
+using DevExpress.Utils;
 using DevExpress.Utils.CommonDialogs;
 using DevExpress.Security;
 using DevExpress.Utils.Svg;
+using DevExpress.XtraBars.Docking2010;
 using DevExpress.XtraEditors;
+using DevExpress.XtraEditors.ButtonsPanelControl;
 using DevExpress.XtraEditors.Controls;
 using DevExpress.XtraEditors.Repository;
 using DevExpress.XtraGrid;
+using DevExpress.XtraGrid.Columns;
 using DevExpress.XtraGrid.Views.Grid;
 using DevExpress.XtraGrid.Views.Base;
 using MTF.SoundTool.Base.Helpers;
@@ -48,6 +52,9 @@ namespace MTF.SoundTool
         private System.Windows.Forms.Timer PlaybackTimer { get; } = new System.Windows.Forms.Timer { Interval = 100 };
         private RepositoryItemButtonEdit PauseSPACButtonEdit { get; set; }
         private RepositoryItemButtonEdit PauseSoundFileButton { get; set; }
+        private GroupBoxButton STRQSoundsButton { get; set; }
+        private GroupBoxButton STRQRequestsButton { get; set; }
+        private RepositoryItemLookUpEdit STRQSoundEditor { get; set; }
         private SPAC SPACFile { get; set; }
         private STRQ STRQFile { get; set; }
         private List<SCGI> ToConvertFiles { get; set; }
@@ -201,6 +208,22 @@ namespace MTF.SoundTool
             return true;
         }
 
+        private bool ShowFileDialog(FileDialogBase Dialog)
+        {
+            Dialog.RestoreDirectory = true;
+
+            if (Directory.Exists(Settings.LastFileFolder))
+                Dialog.InitialDirectory = Settings.LastFileFolder;
+
+            if (Dialog.ShowDialog(this) != DialogResult.OK)
+                return false;
+
+            Settings.LastFileFolder = Path.GetDirectoryName(Dialog.FileName);
+            SaveSettings();
+
+            return true;
+        }
+
         private T ReadFile<T>(Func<T> Reader) where T : class
         {
             try
@@ -273,6 +296,8 @@ namespace MTF.SoundTool
             SaveSTRQFileButton.Enabled = false;
             CloseSTRQFileButton.Enabled = false;
             SyncSTRQAudioButton.Enabled = false;
+            AddSTRQDataButton.Enabled = false;
+            RemoveSTRQDataButton.Enabled = false;
 
             SoundConversionTextEdit.Text = "No sound file loaded.";
             OpenFilesButton.Enabled = false;
@@ -463,7 +488,11 @@ namespace MTF.SoundTool
             SaveSTRQFileButton.Click += SaveSTRQFile_Click;
             CloseSTRQFileButton.Click += CloseSTRQFile_Click;
             SyncSTRQAudioButton.Click += SyncSTRQAudio_Click;
+            AddSTRQDataButton.Click += AddSTRQData_Click;
+            RemoveSTRQDataButton.Click += RemoveSTRQData_Click;
             STRQGridView.CellValueChanged += STRQGrid_CellValueChanged;
+            STRQRequestGridView.CellValueChanged += STRQRequestGrid_CellValueChanged;
+            SetupSTRQViews();
 
             OpenFilesButton.Click += LoadFiles_Click;
             SoundDataGridControl.AllowDrop = true;
@@ -496,6 +525,7 @@ namespace MTF.SoundTool
             ChannelsComboBox.SelectedIndex = 0;
 
             new GridSelector(STRQGridView);
+            new GridSelector(STRQRequestGridView);
 
             FormBorderStyle = FormBorderStyle.Sizable;
 
@@ -514,6 +544,8 @@ namespace MTF.SoundTool
             SaveSTRQFileButton.Enabled = true;
             CloseSTRQFileButton.Enabled = true;
             SyncSTRQAudioButton.Enabled = true;
+            AddSTRQDataButton.Enabled = true;
+            RemoveSTRQDataButton.Enabled = true;
 
             OpenFilesButton.Enabled = true;
             ClearFilesButton.Enabled = true;
@@ -552,6 +584,8 @@ namespace MTF.SoundTool
                     SaveSTRQFileButton.Visible = false;
                     CloseSTRQFileButton.Visible = false;
                     SyncSTRQAudioButton.Visible = false;
+                    AddSTRQDataButton.Visible = false;
+                    RemoveSTRQDataButton.Visible = false;
 
                     SoundConversionTextEdit.Visible = false;
                     OpenFilesButton.Visible = false;
@@ -575,6 +609,8 @@ namespace MTF.SoundTool
                     SaveSTRQFileButton.Visible = true;
                     CloseSTRQFileButton.Visible = true;
                     SyncSTRQAudioButton.Visible = true;
+                    AddSTRQDataButton.Visible = true;
+                    RemoveSTRQDataButton.Visible = true;
 
                     SoundConversionTextEdit.Visible = false;
                     OpenFilesButton.Visible = false;
@@ -598,6 +634,8 @@ namespace MTF.SoundTool
                     SaveSTRQFileButton.Visible = false;
                     CloseSTRQFileButton.Visible = false;
                     SyncSTRQAudioButton.Visible = false;
+                    AddSTRQDataButton.Visible = false;
+                    RemoveSTRQDataButton.Visible = false;
 
                     SoundConversionTextEdit.Visible = true;
                     OpenFilesButton.Visible = true;
@@ -634,6 +672,7 @@ namespace MTF.SoundTool
             MainTabControl.Height = MainTabControl.MinimumSize.Height + AdditiveHeight;
             STRQDataGP.Height = STRQDataGP.MinimumSize.Height + AdditiveHeight;
             STRQDataGridControl.Height = STRQDataGridControl.MinimumSize.Height + AdditiveHeight;
+            STRQRequestGridControl.Height = STRQRequestGridControl.MinimumSize.Height + AdditiveHeight;
             SPACDataGP.Height = SPACDataGP.MinimumSize.Height + AdditiveHeight;
             SPACDataGridControl.Height = SPACDataGridControl.MinimumSize.Height + AdditiveHeight;
             SoundDataGP.Height = SoundDataGP.MinimumSize.Height + AdditiveHeight;
@@ -649,13 +688,12 @@ namespace MTF.SoundTool
 
         private void OpenSPACFile_Click(object sender, EventArgs e)
         {
-            using (OpenFileDialog OFD = new OpenFileDialog())
+            using (XtraOpenFileDialog OFD = new XtraOpenFileDialog())
             {
                 OFD.Filter = "SPC files (*.spc)|*.spc";
                 OFD.Title = "Load SPC";
-                OFD.RestoreDirectory = true;
 
-                if (OFD.ShowDialog() == DialogResult.OK)
+                if (ShowFileDialog(OFD))
                 {
                     SPACFile = ReadFile(() => SPACHelper.ReadSPAC(OFD.FileName));
 
@@ -691,13 +729,12 @@ namespace MTF.SoundTool
                 return;
             }
 
-            using (SaveFileDialog SFD = new SaveFileDialog())
+            using (XtraSaveFileDialog SFD = new XtraSaveFileDialog())
             {
                 SFD.Filter = "SPC files (*.spc)|*.spc";
                 SFD.Title = "Save SPC";
-                SFD.RestoreDirectory = true;
 
-                if (SFD.ShowDialog() == DialogResult.OK)
+                if (ShowFileDialog(SFD))
                 {
                     SPACHelper.WriteSPAC(SFD.FileName, SPACFile);
                     XtraMessageBox.Show("SPC file saved sucessfully!", "Done!", MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -722,12 +759,12 @@ namespace MTF.SoundTool
 
         private void OpenSTRQFile_Click(object sender, EventArgs e)
         {
-            using (OpenFileDialog OFD = new OpenFileDialog())
+            using (XtraOpenFileDialog OFD = new XtraOpenFileDialog())
             {
                 OFD.Filter = "STQ files (*.stq *.stqr)|*.stq;*.stqr";
                 OFD.Title = "Load STQ";
 
-                if (OFD.ShowDialog() == DialogResult.OK)
+                if (ShowFileDialog(OFD))
                 {
                     STRQFile = ReadFile(() => STRQHelper.ReadSTRQ(OFD.FileName));
 
@@ -745,6 +782,12 @@ namespace MTF.SoundTool
                     STRQFileNameTextEdit.Text = "STQ: " + STQNameSafe;
 
                     STRQDataGridControl.DataSource = STRQFile.STRQEntries;
+                    STRQRequestGridControl.DataSource = STRQFile.Requests;
+                    STRQRequestsButton.Enabled = STRQFile.Requests != null;
+                    UpdateSTRQSoundList();
+
+                    if (STRQFile.Requests == null)
+                        STRQSoundsButton.Checked = true;
                 }
             }
         }
@@ -757,7 +800,7 @@ namespace MTF.SoundTool
                 return;
             }
 
-            using (SaveFileDialog SFD = new SaveFileDialog())
+            using (XtraSaveFileDialog SFD = new XtraSaveFileDialog())
             {
                 if (STRQFile.Format == "STQR")
                     SFD.Filter = "STQR files (*.stqr)|*.stqr";
@@ -765,9 +808,8 @@ namespace MTF.SoundTool
                     SFD.Filter = "STQ files (*.stq)|*.stq";
 
                 SFD.Title = "Save STQ";
-                SFD.RestoreDirectory = true;
 
-                if (SFD.ShowDialog() == DialogResult.OK)
+                if (ShowFileDialog(SFD))
                 {
                     STRQHelper.WriteSTRQ(SFD.FileName, STRQFile);
                     XtraMessageBox.Show("STQ file saved sucessfully!", "Done!", MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -786,6 +828,8 @@ namespace MTF.SoundTool
             STRQFile = null;
             STRQFileNameTextEdit.Text = "No STQ file loaded.";
             STRQDataGridControl.DataSource = null;
+            STRQRequestGridControl.DataSource = null;
+            STRQRequestsButton.Enabled = true;
         }
 
         private async void SyncSTRQAudio_Click(object sender, EventArgs e)
@@ -866,6 +910,226 @@ namespace MTF.SoundTool
 
             STRQHelper.UpdateEntries(STRQFile);
             STRQDataGridControl.RefreshDataSource();
+            UpdateSTRQSoundList();
+        }
+
+        private void STRQRequestGrid_CellValueChanged(object sender, CellValueChangedEventArgs e)
+        {
+            if (STRQFile?.Requests == null || e.Column != STQRequestSoundColumn)
+                return;
+
+            if (STRQRequestGridView.GetRow(e.RowHandle) is STRQRequest Request)
+                STRQHelper.AssignSound(STRQFile, Request, Request.SoundIndex);
+
+            STRQRequestGridControl.RefreshDataSource();
+        }
+
+        private void SetupSTRQViews()
+        {
+            STRQSoundsButton = new GroupBoxButton { Caption = "Sounds", Style = ButtonStyle.CheckButton, GroupIndex = 1, Checked = true };
+            STRQRequestsButton = new GroupBoxButton { Caption = "Requests", Style = ButtonStyle.CheckButton, GroupIndex = 1 };
+            STRQDataGP.CustomHeaderButtons.Add(STRQSoundsButton);
+            STRQDataGP.CustomHeaderButtons.Add(STRQRequestsButton);
+            STRQDataGP.CustomHeaderButtonsLocation = GroupElementLocation.AfterText;
+            STRQDataGP.CustomButtonChecked += STRQView_Changed;
+
+            STQRequestCommandColumn.ColumnEdit = CreateListEditor(STRQRequestGridControl, new List<ListItem>
+            {
+                new ListItem("Nothing", (int)STRQCommand.None),
+                new ListItem("Play", (int)STRQCommand.Play),
+                new ListItem("Stop", (int)STRQCommand.Stop),
+                new ListItem("Pause", (int)STRQCommand.Pause),
+                new ListItem("Random", (int)STRQCommand.Random),
+                new ListItem("Fade in", (int)STRQCommand.FadeIn),
+                new ListItem("Fade out", (int)STRQCommand.FadeOut),
+                new ListItem("Fade to volume", (int)STRQCommand.FadeToVolume),
+                new ListItem("Fade by volume", (int)STRQCommand.FadeByVolume),
+                new ListItem("Fade to percentage", (int)STRQCommand.FadeToPercentage),
+                new ListItem("Prepare", (int)STRQCommand.Prepare),
+                new ListItem("Release", (int)STRQCommand.Release)
+            });
+
+            STRQSoundEditor = CreateListEditor(STRQRequestGridControl, new List<ListItem>());
+            STQRequestSoundColumn.ColumnEdit = STRQSoundEditor;
+        }
+
+        private static RepositoryItemLookUpEdit CreateListEditor(GridControl Grid, List<ListItem> Items)
+        {
+            RepositoryItemLookUpEdit Editor = new RepositoryItemLookUpEdit();
+            Editor.DataSource = Items;
+            Editor.DisplayMember = "Text";
+            Editor.ValueMember = "Value";
+            Editor.Columns.Add(new LookUpColumnInfo("Text"));
+            Editor.ShowHeader = false;
+            Editor.ShowFooter = false;
+            Editor.NullText = "";
+            Editor.DropDownRows = 12;
+            Editor.TextEditStyle = TextEditStyles.Standard;
+            Editor.SearchMode = SearchMode.AutoFilter;
+            Editor.PopupFilterMode = PopupFilterMode.Contains;
+            Grid.RepositoryItems.Add(Editor);
+
+            return Editor;
+        }
+
+        private void UpdateSTRQSoundList()
+        {
+            List<ListItem> Items = new List<ListItem> { new ListItem("None", -1) };
+            Items.AddRange(STRQFile.STRQEntries.Select((x, i) => new ListItem($"{i} - {x.Name}", i)));
+            STRQSoundEditor.DataSource = Items;
+        }
+
+        private void STRQView_Changed(object sender, BaseButtonEventArgs e)
+        {
+            STRQDataGridControl.Visible = STRQSoundsButton.Checked;
+            STRQRequestGridControl.Visible = STRQRequestsButton.Checked;
+        }
+
+        private void RefreshSTRQGrids()
+        {
+            STRQDataGridControl.RefreshDataSource();
+            STRQRequestGridControl.RefreshDataSource();
+            UpdateSTRQSoundList();
+        }
+
+        private static void FocusLastRow(GridView View, GridColumn Column)
+        {
+            View.ClearSelection();
+            View.FocusedRowHandle = View.GetRowHandle(View.DataRowCount - 1);
+            View.FocusedColumn = Column;
+            View.SelectCell(View.FocusedRowHandle, Column);
+        }
+
+        private bool CanEditSTRQRecords()
+        {
+            if (STRQFile == null)
+            {
+                XtraMessageBox.Show("There isn't any STQ file loaded.", "Ops!", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return false;
+            }
+
+            if (STRQFile.Requests == null)
+            {
+                XtraMessageBox.Show("Adding and removing records is only available for Resident Evil 5 STQ files.", "Ops!", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return false;
+            }
+
+            return true;
+        }
+
+        private void AddSTRQData_Click(object sender, EventArgs e)
+        {
+            if (!CanEditSTRQRecords())
+                return;
+
+            if (STRQSoundsButton.Checked)
+            {
+                AddSTRQSounds();
+                return;
+            }
+
+            if (STRQHelper.AddRequest(STRQFile) == null)
+            {
+                XtraMessageBox.Show("This STQ file can't receive more requests.", "Ops!", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+
+            RefreshSTRQGrids();
+            FocusLastRow(STRQRequestGridView, STQRequestSoundColumn);
+        }
+
+        private void AddSTRQSounds()
+        {
+            using (XtraOpenFileDialog OFD = new XtraOpenFileDialog())
+            {
+                OFD.Filter = "Sound Files (*.sngw;*.ogg)|*.sngw;*.ogg";
+                OFD.Title = "Select the sounds to add to this STQ";
+                OFD.Multiselect = true;
+
+                if (!ShowFileDialog(OFD))
+                    return;
+
+                STRQEntry Focused = STRQGridView.GetFocusedRow() as STRQEntry ?? STRQFile.STRQEntries[STRQFile.STRQEntries.Count - 1];
+                List<string> Errors = new List<string>();
+                int Added = 0;
+
+                foreach (string FilePath in OFD.FileNames)
+                {
+                    try
+                    {
+                        SoundInfo Info = SoundFormatHelper.GetSoundInfo(FilePath);
+                        string GamePath = STRQHelper.GetGamePath(FilePath) ?? Focused.Path;
+
+                        if (STRQHelper.AddEntry(STRQFile, GamePath, Path.GetFileNameWithoutExtension(FilePath), Info) == null)
+                            Errors.Add($"{Path.GetFileName(FilePath)}: This sound is already in the STQ.");
+                        else
+                            Added++;
+                    }
+                    catch (MTFFormatException Ex)
+                    {
+                        Errors.Add(Ex.Message);
+                    }
+                }
+
+                RefreshSTRQGrids();
+
+                if (Added > 0)
+                    FocusLastRow(STRQGridView, STQPathColumn);
+
+                string Summary = $"{Added} sounds added and {Errors.Count} skipped. Check the Path column, then open Requests to choose which request plays each new sound. Remember to save the STQ file.";
+
+                if (Errors.Count == 0)
+                    XtraMessageBox.Show(Summary, "Done!", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                else
+                    ShowSkippedFiles(Summary, Errors);
+            }
+        }
+
+        private void RemoveSTRQData_Click(object sender, EventArgs e)
+        {
+            if (!CanEditSTRQRecords())
+                return;
+
+            if (STRQSoundsButton.Checked)
+                RemoveSTRQSounds();
+            else
+                RemoveSTRQRequests();
+        }
+
+        private void RemoveSTRQSounds()
+        {
+            List<STRQEntry> Entries = STRQGridView.GetSelectedRows().Select(x => STRQGridView.GetRow(x)).OfType<STRQEntry>().Distinct().ToList();
+
+            if (Entries.Count == 0)
+                return;
+
+            if (Entries.Count == STRQFile.STRQEntries.Count)
+            {
+                XtraMessageBox.Show("The STQ file needs at least one sound.", "Ops!", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+
+            int Used = STRQFile.Requests.Count(x => x.SoundIndex >= 0 && Entries.Contains(STRQFile.STRQEntries[x.SoundIndex]));
+
+            if (XtraMessageBox.Show($"Remove {Entries.Count} sounds? {Used} requests that play them will become silent.", "Info", MessageBoxButtons.YesNo, MessageBoxIcon.Information) != DialogResult.Yes)
+                return;
+
+            STRQHelper.RemoveEntries(STRQFile, Entries);
+            RefreshSTRQGrids();
+        }
+
+        private void RemoveSTRQRequests()
+        {
+            List<STRQRequest> Requests = STRQRequestGridView.GetSelectedRows().Select(x => STRQRequestGridView.GetRow(x)).OfType<STRQRequest>().Distinct().ToList();
+
+            if (Requests.Count == 0)
+                return;
+
+            if (XtraMessageBox.Show($"Remove {Requests.Count} requests? The ones in the middle of the list become silent instead, because the game finds requests by position.", "Info", MessageBoxButtons.YesNo, MessageBoxIcon.Information) != DialogResult.Yes)
+                return;
+
+            STRQHelper.RemoveRequests(STRQFile, Requests);
+            RefreshSTRQGrids();
         }
 
         private void PlaySPACSound_Click(object sender, EventArgs e)
@@ -896,7 +1160,7 @@ namespace MTF.SoundTool
             if (SPACFile == null || SPACDataGridView.FocusedRowHandle < 0)
                 return;
 
-            using (SaveFileDialog SFD = new SaveFileDialog())
+            using (XtraSaveFileDialog SFD = new XtraSaveFileDialog())
             {
                 switch (SPACFile.Version)
                 {
@@ -907,9 +1171,8 @@ namespace MTF.SoundTool
 
                         SFD.Filter = "FWSE Files (*.fwse)|*.fwse|WAVE Files (*.wav)|*.wav";
                         SFD.Title = "Save FWSE / WAV";
-                        SFD.RestoreDirectory = true;
 
-                        if (SFD.ShowDialog() == DialogResult.OK)
+                        if (ShowFileDialog(SFD))
                         {
                             switch (SFD.FilterIndex)
                             {
@@ -931,9 +1194,8 @@ namespace MTF.SoundTool
 
                         SFD.Filter = "XSEW Files (*.xsew)|*.xsew|WAVE Files (*.wav)|*.wav";
                         SFD.Title = "Save XSEW / WAV";
-                        SFD.RestoreDirectory = true;
 
-                        if (SFD.ShowDialog() == DialogResult.OK)
+                        if (ShowFileDialog(SFD))
                         {
                             switch (SFD.FilterIndex)
                             {
@@ -962,7 +1224,7 @@ namespace MTF.SoundTool
 
             int Index;
 
-            using (OpenFileDialog OFD = new OpenFileDialog())
+            using (XtraOpenFileDialog OFD = new XtraOpenFileDialog())
             {
                 switch (SPACFile.Version)
                 {
@@ -974,9 +1236,8 @@ namespace MTF.SoundTool
 
                         OFD.Filter = "All Files|*.*|FWSE Files (*.fwse)|*.fwse|WAVE Files (*.wav)|*.wav";
                         OFD.Title = "Select a FWSE or a WAV file";
-                        OFD.RestoreDirectory = true;
 
-                        if (OFD.ShowDialog() == DialogResult.OK)
+                        if (ShowFileDialog(OFD))
                         {
                             string Format = "";
 
@@ -1038,9 +1299,8 @@ namespace MTF.SoundTool
 
                         OFD.Filter = "All Files|*.*|XSEW Files (*.xsew)|*.xsew|WAVE Files (*.wav)|*.wav";
                         OFD.Title = "Select a XSEW or a WAV file";
-                        OFD.RestoreDirectory = true;
 
-                        if (OFD.ShowDialog() == DialogResult.OK)
+                        if (ShowFileDialog(OFD))
                         {
                             if (WAVEHelper.ValidadeWAVEFile(OFD.FileName))
                             {
@@ -1148,14 +1408,13 @@ namespace MTF.SoundTool
             string ContainerFormat = IsXSEWContainer ? SoundFormatHelper.XSEW : SoundFormatHelper.FWSE;
             int SoundCount = SPACFile.Sounds;
 
-            using (OpenFileDialog OFD = new OpenFileDialog())
+            using (XtraOpenFileDialog OFD = new XtraOpenFileDialog())
             {
                 OFD.Filter = IsXSEWContainer ? "XSEW/WAVE Files (*.xsew;*.wav)|*.xsew;*.wav|All Files|*.*" : "FWSE/WAVE Files (*.fwse;*.wav)|*.fwse;*.wav|All Files|*.*";
                 OFD.Title = IsXSEWContainer ? "Select one or more XSEW or WAVE files" : "Select one or more FWSE or WAVE files";
-                OFD.RestoreDirectory = true;
                 OFD.Multiselect = true;
 
-                if (OFD.ShowDialog() != DialogResult.OK)
+                if (!ShowFileDialog(OFD))
                     return;
 
                 string[] FileNames = OFD.FileNames;
@@ -1297,14 +1556,13 @@ namespace MTF.SoundTool
 
         private void LoadFiles_Click(object sender, EventArgs e)
         {
-            using (OpenFileDialog OFD = new OpenFileDialog())
+            using (XtraOpenFileDialog OFD = new XtraOpenFileDialog())
             {
                 OFD.Filter = "Sound Files (*.fwse;*.xsew;*.mca;*.wav;*.724DF879)|*.fwse;*.xsew;*.mca;*.wav;*.724DF879|All Files|*.*";
                 OFD.Title = "Select one or more FWSE/XSEW/MADP/WAVE file";
-                OFD.RestoreDirectory = true;
                 OFD.Multiselect = true;
 
-                if (OFD.ShowDialog() == DialogResult.OK)
+                if (ShowFileDialog(OFD))
                     LoadSoundFiles(OFD.FileNames);
             }
         }

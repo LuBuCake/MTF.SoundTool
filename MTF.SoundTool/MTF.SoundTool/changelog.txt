@@ -11,6 +11,27 @@ Newest version first. Each change says which part of the tool it affects:
   [Updater]          automatic updates
 
 
+1.0.0.13 - 2026-12-27
+---------------------
+
+Added
+  - [STQ Editor] Resident Evil 5: add new sounds to a music list, or remove
+    them, with the new Add and Remove buttons. This makes it possible to give
+    characters voice lines that the original game left out.
+  - [STQ Editor] Resident Evil 5: the new Requests list shows what the game
+    asks for (play, stop, fade...) and which sound answers each request. You
+    can change the sound, the volume and other settings, and add new requests.
+
+Changed
+  - [App] Every window that opens or saves files now has the same look as the
+    rest of the tool, and remembers the last folder you used.
+
+Fixed
+  - [STQ Editor] "Sync with audio files" now also updates the File Size for
+    Resident Evil 5, Mercenaries 3D and Monster Hunter. With the old value, a
+    longer sound could be cut short.
+
+
 1.0.0.12 - 2026-10-16
 ---------------------
 

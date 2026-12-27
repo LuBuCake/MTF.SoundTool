@@ -96,6 +96,7 @@ namespace MTF.SoundTool.Base.Helpers
 
             SoundInfo Info = new SoundInfo();
             Info.Format = Format;
+            Info.FileSize = (int)new FileInfo(FilePath).Length;
 
             switch (ReadSoundFile(FilePath, Format))
             {

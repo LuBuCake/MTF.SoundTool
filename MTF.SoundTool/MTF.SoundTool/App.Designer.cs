@@ -115,6 +115,22 @@ namespace MTF.SoundTool
             this.STRQDataGP = new DevExpress.XtraEditors.GroupControl();
             this.STRQDataGridControl = new DevExpress.XtraGrid.GridControl();
             this.STRQGridView = new DevExpress.XtraGrid.Views.Grid.GridView();
+            this.STRQRequestGridControl = new DevExpress.XtraGrid.GridControl();
+            this.STRQRequestGridView = new DevExpress.XtraGrid.Views.Grid.GridView();
+            this.STQRequestNumberColumn = new DevExpress.XtraGrid.Columns.GridColumn();
+            this.STQRequestCommandColumn = new DevExpress.XtraGrid.Columns.GridColumn();
+            this.STQRequestSoundColumn = new DevExpress.XtraGrid.Columns.GridColumn();
+            this.STQRequestVolumeColumn = new DevExpress.XtraGrid.Columns.GridColumn();
+            this.STQRequestPanColumn = new DevExpress.XtraGrid.Columns.GridColumn();
+            this.STQRequestPitchColumn = new DevExpress.XtraGrid.Columns.GridColumn();
+            this.STQRequestPriorityColumn = new DevExpress.XtraGrid.Columns.GridColumn();
+            this.STQRequestLimitColumn = new DevExpress.XtraGrid.Columns.GridColumn();
+            this.STQRequestGroup1Column = new DevExpress.XtraGrid.Columns.GridColumn();
+            this.STQRequestGroup2Column = new DevExpress.XtraGrid.Columns.GridColumn();
+            this.STQRequestGroup3Column = new DevExpress.XtraGrid.Columns.GridColumn();
+            this.STQRequestLinkColumn = new DevExpress.XtraGrid.Columns.GridColumn();
+            this.AddSTRQDataButton = new DevExpress.XtraEditors.SimpleButton();
+            this.RemoveSTRQDataButton = new DevExpress.XtraEditors.SimpleButton();
             this.STQIndexColumn = new DevExpress.XtraGrid.Columns.GridColumn();
             this.STQPathColumn = new DevExpress.XtraGrid.Columns.GridColumn();
             this.STQNameColumn = new DevExpress.XtraGrid.Columns.GridColumn();
@@ -166,6 +182,8 @@ namespace MTF.SoundTool
             this.STRQDataGP.SuspendLayout();
             ((System.ComponentModel.ISupportInitialize)(this.STRQDataGridControl)).BeginInit();
             ((System.ComponentModel.ISupportInitialize)(this.STRQGridView)).BeginInit();
+            ((System.ComponentModel.ISupportInitialize)(this.STRQRequestGridControl)).BeginInit();
+            ((System.ComponentModel.ISupportInitialize)(this.STRQRequestGridView)).BeginInit();
             this.SoundEditorTab.SuspendLayout();
             ((System.ComponentModel.ISupportInitialize)(this.SoundDataGP)).BeginInit();
             this.SoundDataGP.SuspendLayout();
@@ -471,6 +489,8 @@ namespace MTF.SoundTool
             this.ToolControlGP.Controls.Add(this.STRQFileNameTextEdit);
             this.ToolControlGP.Controls.Add(this.CloseSTRQFileButton);
             this.ToolControlGP.Controls.Add(this.SyncSTRQAudioButton);
+            this.ToolControlGP.Controls.Add(this.AddSTRQDataButton);
+            this.ToolControlGP.Controls.Add(this.RemoveSTRQDataButton);
             this.ToolControlGP.Controls.Add(this.ReplaceSPACDataButton);
             this.ToolControlGP.Controls.Add(this.ExtractSPACDecodedCheckEdit);
             this.ToolControlGP.Controls.Add(this.CloseSPACFileButton);
@@ -671,6 +691,32 @@ namespace MTF.SoundTool
             this.SyncSTRQAudioButton.Text = "Sync with audio files";
             this.SyncSTRQAudioButton.Visible = false;
             // 
+            // AddSTRQDataButton
+            // 
+            this.AddSTRQDataButton.AllowFocus = false;
+            this.AddSTRQDataButton.Appearance.Options.UseTextOptions = true;
+            this.AddSTRQDataButton.Appearance.TextOptions.HAlignment = DevExpress.Utils.HorzAlignment.Center;
+            this.AddSTRQDataButton.Location = new System.Drawing.Point(17, 127);
+            this.AddSTRQDataButton.Name = "AddSTRQDataButton";
+            this.AddSTRQDataButton.ShowFocusRectangle = DevExpress.Utils.DefaultBoolean.False;
+            this.AddSTRQDataButton.Size = new System.Drawing.Size(76, 23);
+            this.AddSTRQDataButton.TabIndex = 14;
+            this.AddSTRQDataButton.Text = "Add";
+            this.AddSTRQDataButton.Visible = false;
+            // 
+            // RemoveSTRQDataButton
+            // 
+            this.RemoveSTRQDataButton.AllowFocus = false;
+            this.RemoveSTRQDataButton.Appearance.Options.UseTextOptions = true;
+            this.RemoveSTRQDataButton.Appearance.TextOptions.HAlignment = DevExpress.Utils.HorzAlignment.Center;
+            this.RemoveSTRQDataButton.Location = new System.Drawing.Point(98, 127);
+            this.RemoveSTRQDataButton.Name = "RemoveSTRQDataButton";
+            this.RemoveSTRQDataButton.ShowFocusRectangle = DevExpress.Utils.DefaultBoolean.False;
+            this.RemoveSTRQDataButton.Size = new System.Drawing.Size(76, 23);
+            this.RemoveSTRQDataButton.TabIndex = 15;
+            this.RemoveSTRQDataButton.Text = "Remove";
+            this.RemoveSTRQDataButton.Visible = false;
+            // 
             // ReplaceSPACDataButton
             // 
             this.ReplaceSPACDataButton.AllowFocus = false;
@@ -814,6 +860,7 @@ namespace MTF.SoundTool
             this.STRQDataGP.AppearanceCaption.Options.UseTextOptions = true;
             this.STRQDataGP.AppearanceCaption.TextOptions.HAlignment = DevExpress.Utils.HorzAlignment.Center;
             this.STRQDataGP.Controls.Add(this.STRQDataGridControl);
+            this.STRQDataGP.Controls.Add(this.STRQRequestGridControl);
             this.STRQDataGP.Location = new System.Drawing.Point(3, 3);
             this.STRQDataGP.MaximumSize = new System.Drawing.Size(912, 524);
             this.STRQDataGP.MinimumSize = new System.Drawing.Size(912, 222);
@@ -966,6 +1013,197 @@ namespace MTF.SoundTool
             this.STQLoopEndColumn.Visible = true;
             this.STQLoopEndColumn.VisibleIndex = 8;
             this.STQLoopEndColumn.Width = 105;
+            // 
+            // STRQRequestGridControl
+            // 
+            this.STRQRequestGridControl.Location = new System.Drawing.Point(5, 30);
+            this.STRQRequestGridControl.MainView = this.STRQRequestGridView;
+            this.STRQRequestGridControl.MaximumSize = new System.Drawing.Size(902, 489);
+            this.STRQRequestGridControl.MinimumSize = new System.Drawing.Size(902, 187);
+            this.STRQRequestGridControl.Name = "STRQRequestGridControl";
+            this.STRQRequestGridControl.Size = new System.Drawing.Size(902, 187);
+            this.STRQRequestGridControl.TabIndex = 1;
+            this.STRQRequestGridControl.ViewCollection.AddRange(new DevExpress.XtraGrid.Views.Base.BaseView[] {
+            this.STRQRequestGridView});
+            this.STRQRequestGridControl.Visible = false;
+            // 
+            // STRQRequestGridView
+            // 
+            this.STRQRequestGridView.Columns.AddRange(new DevExpress.XtraGrid.Columns.GridColumn[] {
+            this.STQRequestNumberColumn,
+            this.STQRequestCommandColumn,
+            this.STQRequestSoundColumn,
+            this.STQRequestVolumeColumn,
+            this.STQRequestPanColumn,
+            this.STQRequestPitchColumn,
+            this.STQRequestPriorityColumn,
+            this.STQRequestLimitColumn,
+            this.STQRequestGroup1Column,
+            this.STQRequestGroup2Column,
+            this.STQRequestGroup3Column,
+            this.STQRequestLinkColumn});
+            this.STRQRequestGridView.FocusRectStyle = DevExpress.XtraGrid.Views.Grid.DrawFocusRectStyle.None;
+            this.STRQRequestGridView.GridControl = this.STRQRequestGridControl;
+            this.STRQRequestGridView.Name = "STRQRequestGridView";
+            this.STRQRequestGridView.OptionsCustomization.AllowGroup = false;
+            this.STRQRequestGridView.OptionsCustomization.AllowQuickHideColumns = false;
+            this.STRQRequestGridView.OptionsSelection.MultiSelect = true;
+            this.STRQRequestGridView.OptionsSelection.MultiSelectMode = DevExpress.XtraGrid.Views.Grid.GridMultiSelectMode.CellSelect;
+            this.STRQRequestGridView.OptionsView.ColumnAutoWidth = false;
+            this.STRQRequestGridView.OptionsView.ShowGroupPanel = false;
+            // 
+            // STQRequestNumberColumn
+            // 
+            this.STQRequestNumberColumn.AppearanceCell.Options.UseTextOptions = true;
+            this.STQRequestNumberColumn.AppearanceCell.TextOptions.HAlignment = DevExpress.Utils.HorzAlignment.Center;
+            this.STQRequestNumberColumn.AppearanceHeader.Options.UseTextOptions = true;
+            this.STQRequestNumberColumn.AppearanceHeader.TextOptions.HAlignment = DevExpress.Utils.HorzAlignment.Center;
+            this.STQRequestNumberColumn.Caption = "Number";
+            this.STQRequestNumberColumn.FieldName = "RequestNumber";
+            this.STQRequestNumberColumn.Name = "STQRequestNumberColumn";
+            this.STQRequestNumberColumn.OptionsColumn.AllowEdit = false;
+            this.STQRequestNumberColumn.Visible = true;
+            this.STQRequestNumberColumn.VisibleIndex = 0;
+            this.STQRequestNumberColumn.Width = 55;
+            // 
+            // STQRequestCommandColumn
+            // 
+            this.STQRequestCommandColumn.AppearanceCell.Options.UseTextOptions = true;
+            this.STQRequestCommandColumn.AppearanceCell.TextOptions.HAlignment = DevExpress.Utils.HorzAlignment.Center;
+            this.STQRequestCommandColumn.AppearanceHeader.Options.UseTextOptions = true;
+            this.STQRequestCommandColumn.AppearanceHeader.TextOptions.HAlignment = DevExpress.Utils.HorzAlignment.Center;
+            this.STQRequestCommandColumn.Caption = "Action";
+            this.STQRequestCommandColumn.FieldName = "Command";
+            this.STQRequestCommandColumn.Name = "STQRequestCommandColumn";
+            this.STQRequestCommandColumn.Visible = true;
+            this.STQRequestCommandColumn.VisibleIndex = 1;
+            this.STQRequestCommandColumn.Width = 120;
+            // 
+            // STQRequestSoundColumn
+            // 
+            this.STQRequestSoundColumn.Caption = "Sound";
+            this.STQRequestSoundColumn.FieldName = "SoundIndex";
+            this.STQRequestSoundColumn.Name = "STQRequestSoundColumn";
+            this.STQRequestSoundColumn.Visible = true;
+            this.STQRequestSoundColumn.VisibleIndex = 2;
+            this.STQRequestSoundColumn.Width = 203;
+            // 
+            // STQRequestVolumeColumn
+            // 
+            this.STQRequestVolumeColumn.AppearanceCell.Options.UseTextOptions = true;
+            this.STQRequestVolumeColumn.AppearanceCell.TextOptions.HAlignment = DevExpress.Utils.HorzAlignment.Center;
+            this.STQRequestVolumeColumn.AppearanceHeader.Options.UseTextOptions = true;
+            this.STQRequestVolumeColumn.AppearanceHeader.TextOptions.HAlignment = DevExpress.Utils.HorzAlignment.Center;
+            this.STQRequestVolumeColumn.Caption = "Volume";
+            this.STQRequestVolumeColumn.FieldName = "Volume";
+            this.STQRequestVolumeColumn.Name = "STQRequestVolumeColumn";
+            this.STQRequestVolumeColumn.Visible = true;
+            this.STQRequestVolumeColumn.VisibleIndex = 3;
+            this.STQRequestVolumeColumn.Width = 55;
+            // 
+            // STQRequestPanColumn
+            // 
+            this.STQRequestPanColumn.AppearanceCell.Options.UseTextOptions = true;
+            this.STQRequestPanColumn.AppearanceCell.TextOptions.HAlignment = DevExpress.Utils.HorzAlignment.Center;
+            this.STQRequestPanColumn.AppearanceHeader.Options.UseTextOptions = true;
+            this.STQRequestPanColumn.AppearanceHeader.TextOptions.HAlignment = DevExpress.Utils.HorzAlignment.Center;
+            this.STQRequestPanColumn.Caption = "Pan";
+            this.STQRequestPanColumn.FieldName = "Pan";
+            this.STQRequestPanColumn.Name = "STQRequestPanColumn";
+            this.STQRequestPanColumn.Visible = true;
+            this.STQRequestPanColumn.VisibleIndex = 4;
+            this.STQRequestPanColumn.Width = 50;
+            // 
+            // STQRequestPitchColumn
+            // 
+            this.STQRequestPitchColumn.AppearanceCell.Options.UseTextOptions = true;
+            this.STQRequestPitchColumn.AppearanceCell.TextOptions.HAlignment = DevExpress.Utils.HorzAlignment.Center;
+            this.STQRequestPitchColumn.AppearanceHeader.Options.UseTextOptions = true;
+            this.STQRequestPitchColumn.AppearanceHeader.TextOptions.HAlignment = DevExpress.Utils.HorzAlignment.Center;
+            this.STQRequestPitchColumn.Caption = "Pitch";
+            this.STQRequestPitchColumn.FieldName = "Pitch";
+            this.STQRequestPitchColumn.Name = "STQRequestPitchColumn";
+            this.STQRequestPitchColumn.Visible = true;
+            this.STQRequestPitchColumn.VisibleIndex = 5;
+            this.STQRequestPitchColumn.Width = 55;
+            // 
+            // STQRequestPriorityColumn
+            // 
+            this.STQRequestPriorityColumn.AppearanceCell.Options.UseTextOptions = true;
+            this.STQRequestPriorityColumn.AppearanceCell.TextOptions.HAlignment = DevExpress.Utils.HorzAlignment.Center;
+            this.STQRequestPriorityColumn.AppearanceHeader.Options.UseTextOptions = true;
+            this.STQRequestPriorityColumn.AppearanceHeader.TextOptions.HAlignment = DevExpress.Utils.HorzAlignment.Center;
+            this.STQRequestPriorityColumn.Caption = "Priority";
+            this.STQRequestPriorityColumn.FieldName = "Priority";
+            this.STQRequestPriorityColumn.Name = "STQRequestPriorityColumn";
+            this.STQRequestPriorityColumn.Visible = true;
+            this.STQRequestPriorityColumn.VisibleIndex = 6;
+            this.STQRequestPriorityColumn.Width = 55;
+            // 
+            // STQRequestLimitColumn
+            // 
+            this.STQRequestLimitColumn.AppearanceCell.Options.UseTextOptions = true;
+            this.STQRequestLimitColumn.AppearanceCell.TextOptions.HAlignment = DevExpress.Utils.HorzAlignment.Center;
+            this.STQRequestLimitColumn.AppearanceHeader.Options.UseTextOptions = true;
+            this.STQRequestLimitColumn.AppearanceHeader.TextOptions.HAlignment = DevExpress.Utils.HorzAlignment.Center;
+            this.STQRequestLimitColumn.Caption = "Limit";
+            this.STQRequestLimitColumn.FieldName = "Limit";
+            this.STQRequestLimitColumn.Name = "STQRequestLimitColumn";
+            this.STQRequestLimitColumn.Visible = true;
+            this.STQRequestLimitColumn.VisibleIndex = 7;
+            this.STQRequestLimitColumn.Width = 50;
+            // 
+            // STQRequestGroup1Column
+            // 
+            this.STQRequestGroup1Column.AppearanceCell.Options.UseTextOptions = true;
+            this.STQRequestGroup1Column.AppearanceCell.TextOptions.HAlignment = DevExpress.Utils.HorzAlignment.Center;
+            this.STQRequestGroup1Column.AppearanceHeader.Options.UseTextOptions = true;
+            this.STQRequestGroup1Column.AppearanceHeader.TextOptions.HAlignment = DevExpress.Utils.HorzAlignment.Center;
+            this.STQRequestGroup1Column.Caption = "Group 1";
+            this.STQRequestGroup1Column.FieldName = "Group1";
+            this.STQRequestGroup1Column.Name = "STQRequestGroup1Column";
+            this.STQRequestGroup1Column.Visible = true;
+            this.STQRequestGroup1Column.VisibleIndex = 8;
+            this.STQRequestGroup1Column.Width = 55;
+            // 
+            // STQRequestGroup2Column
+            // 
+            this.STQRequestGroup2Column.AppearanceCell.Options.UseTextOptions = true;
+            this.STQRequestGroup2Column.AppearanceCell.TextOptions.HAlignment = DevExpress.Utils.HorzAlignment.Center;
+            this.STQRequestGroup2Column.AppearanceHeader.Options.UseTextOptions = true;
+            this.STQRequestGroup2Column.AppearanceHeader.TextOptions.HAlignment = DevExpress.Utils.HorzAlignment.Center;
+            this.STQRequestGroup2Column.Caption = "Group 2";
+            this.STQRequestGroup2Column.FieldName = "Group2";
+            this.STQRequestGroup2Column.Name = "STQRequestGroup2Column";
+            this.STQRequestGroup2Column.Visible = true;
+            this.STQRequestGroup2Column.VisibleIndex = 9;
+            this.STQRequestGroup2Column.Width = 55;
+            // 
+            // STQRequestGroup3Column
+            // 
+            this.STQRequestGroup3Column.AppearanceCell.Options.UseTextOptions = true;
+            this.STQRequestGroup3Column.AppearanceCell.TextOptions.HAlignment = DevExpress.Utils.HorzAlignment.Center;
+            this.STQRequestGroup3Column.AppearanceHeader.Options.UseTextOptions = true;
+            this.STQRequestGroup3Column.AppearanceHeader.TextOptions.HAlignment = DevExpress.Utils.HorzAlignment.Center;
+            this.STQRequestGroup3Column.Caption = "Group 3";
+            this.STQRequestGroup3Column.FieldName = "Group3";
+            this.STQRequestGroup3Column.Name = "STQRequestGroup3Column";
+            this.STQRequestGroup3Column.Visible = true;
+            this.STQRequestGroup3Column.VisibleIndex = 10;
+            this.STQRequestGroup3Column.Width = 55;
+            // 
+            // STQRequestLinkColumn
+            // 
+            this.STQRequestLinkColumn.AppearanceCell.Options.UseTextOptions = true;
+            this.STQRequestLinkColumn.AppearanceCell.TextOptions.HAlignment = DevExpress.Utils.HorzAlignment.Center;
+            this.STQRequestLinkColumn.AppearanceHeader.Options.UseTextOptions = true;
+            this.STQRequestLinkColumn.AppearanceHeader.TextOptions.HAlignment = DevExpress.Utils.HorzAlignment.Center;
+            this.STQRequestLinkColumn.Caption = "Link";
+            this.STQRequestLinkColumn.FieldName = "Link";
+            this.STQRequestLinkColumn.Name = "STQRequestLinkColumn";
+            this.STQRequestLinkColumn.Visible = true;
+            this.STQRequestLinkColumn.VisibleIndex = 11;
+            this.STQRequestLinkColumn.Width = 50;
             // 
             // SoundEditorTab
             // 
@@ -1279,6 +1517,8 @@ namespace MTF.SoundTool
             ((System.ComponentModel.ISupportInitialize)(this.STRQDataGP)).EndInit();
             this.STRQDataGP.ResumeLayout(false);
             ((System.ComponentModel.ISupportInitialize)(this.STRQDataGridControl)).EndInit();
+            ((System.ComponentModel.ISupportInitialize)(this.STRQRequestGridControl)).EndInit();
+            ((System.ComponentModel.ISupportInitialize)(this.STRQRequestGridView)).EndInit();
             ((System.ComponentModel.ISupportInitialize)(this.STRQGridView)).EndInit();
             this.SoundEditorTab.ResumeLayout(false);
             ((System.ComponentModel.ISupportInitialize)(this.SoundDataGP)).EndInit();
@@ -1336,6 +1576,22 @@ namespace MTF.SoundTool
         private DevExpress.XtraTab.XtraTabPage SoundEditorTab;
         private DevExpress.XtraEditors.SimpleButton CloseSTRQFileButton;
         private DevExpress.XtraEditors.SimpleButton SyncSTRQAudioButton;
+        private DevExpress.XtraEditors.SimpleButton AddSTRQDataButton;
+        private DevExpress.XtraEditors.SimpleButton RemoveSTRQDataButton;
+        private DevExpress.XtraGrid.GridControl STRQRequestGridControl;
+        private DevExpress.XtraGrid.Views.Grid.GridView STRQRequestGridView;
+        private DevExpress.XtraGrid.Columns.GridColumn STQRequestNumberColumn;
+        private DevExpress.XtraGrid.Columns.GridColumn STQRequestCommandColumn;
+        private DevExpress.XtraGrid.Columns.GridColumn STQRequestSoundColumn;
+        private DevExpress.XtraGrid.Columns.GridColumn STQRequestVolumeColumn;
+        private DevExpress.XtraGrid.Columns.GridColumn STQRequestPanColumn;
+        private DevExpress.XtraGrid.Columns.GridColumn STQRequestPitchColumn;
+        private DevExpress.XtraGrid.Columns.GridColumn STQRequestPriorityColumn;
+        private DevExpress.XtraGrid.Columns.GridColumn STQRequestLimitColumn;
+        private DevExpress.XtraGrid.Columns.GridColumn STQRequestGroup1Column;
+        private DevExpress.XtraGrid.Columns.GridColumn STQRequestGroup2Column;
+        private DevExpress.XtraGrid.Columns.GridColumn STQRequestGroup3Column;
+        private DevExpress.XtraGrid.Columns.GridColumn STQRequestLinkColumn;
         private DevExpress.XtraEditors.SimpleButton SaveSTRQFileButton;
         private DevExpress.XtraEditors.SimpleButton OpenSTRQFileButton;
         private DevExpress.XtraEditors.TextEdit STRQFileNameTextEdit;

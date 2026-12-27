@@ -22,9 +22,26 @@ namespace MTF.SoundTool.Base.Helpers
 {
     public static class STRQHelper
     {
+        private const int RE5EntriesStart = 0x3C;
+        private const int RE5EntrySize = 24;
+
+        private const int RequestCountOffset = 0x00;
+        private const int RequestStartOffset = 0x18;
+        private const int RandomPathOffset = 0x1C;
+        private const int SpeakerStartOffset = 0x20;
+        private const int SpeakerTables = 4;
+
         private static bool HasExtendedEntries(int Version)
         {
             return Version == (int)STRQVersion.REV1 || Version == (int)STRQVersion.REV2 || Version == (int)STRQVersion.RE0 || Version == (int)STRQVersion.UMVC3 || Version == (int)STRQVersion.MERC3D || Version == (int)STRQVersion.MHGEN;
+        }
+
+        private static bool UsesFormat(int Version, string Format)
+        {
+            if (Version == (int)STRQVersion.RE5)
+                return Format == OggHelper.OGG;
+
+            return Format == SoundFormatHelper.MADP && (Version == (int)STRQVersion.MERC3D || Version == (int)STRQVersion.MHGEN);
         }
 
         public static bool ValidadeSTRQFile(string FilePath) => ValidadeSTRQFile(FilePath, out _);
@@ -199,6 +216,7 @@ namespace MTF.SoundTool.Base.Helpers
                         int UnknownDataSize = (int)(STRQFile.STRQEntries[0].FileNamePos - BR.BaseStream.Position);
                         STRQFile.UnknownData = new byte[UnknownDataSize];
                         STRQFile.UnknownData = BR.ReadBytes(UnknownDataSize);
+                        ReadRequests(STRQFile);
 
                         // Getting each entry's file path and name
 
@@ -227,8 +245,97 @@ namespace MTF.SoundTool.Base.Helpers
             }
         }
 
+        private static int AlignTables(int Position)
+        {
+            return (Position + 15) & ~15;
+        }
+
+        private static void ReadRequests(STRQ STRQFile)
+        {
+            if (STRQFile.Version != (int)STRQVersion.RE5)
+                return;
+
+            int RequestCount = BitConverter.ToInt32(STRQFile.HeaderData, RequestCountOffset);
+            int RequestStart = RE5EntriesStart + STRQFile.Entries * RE5EntrySize;
+
+            if (RequestCount < 0 || RequestCount > STRQFile.UnknownData.Length / STRQRequest.Size)
+                return;
+
+            int SpeakerStart = AlignTables(RequestStart + RequestCount * STRQRequest.Size);
+            int SpeakerEnd = RequestStart + STRQFile.UnknownData.Length;
+
+            if (BitConverter.ToInt32(STRQFile.HeaderData, RequestStartOffset) != RequestStart || BitConverter.ToInt32(STRQFile.HeaderData, RandomPathOffset) != -1 || SpeakerStart > SpeakerEnd)
+                return;
+
+            for (int i = 0; i < SpeakerTables; i++)
+            {
+                int TableStart = BitConverter.ToInt32(STRQFile.HeaderData, SpeakerStartOffset + i * 4);
+
+                if (TableStart < SpeakerStart || TableStart > SpeakerEnd)
+                    return;
+            }
+
+            List<STRQRequest> Requests = new List<STRQRequest>();
+
+            for (int i = 0; i < RequestCount; i++)
+            {
+                STRQRequest Request = new STRQRequest();
+                Array.Copy(STRQFile.UnknownData, i * STRQRequest.Size, Request.Data, 0, STRQRequest.Size);
+
+                if (Request.SoundIndex < -1 || Request.SoundIndex >= STRQFile.Entries)
+                    return;
+
+                Requests.Add(Request);
+            }
+
+            STRQFile.SpeakerData = STRQFile.UnknownData.Skip(SpeakerStart - RequestStart).ToArray();
+            STRQFile.Requests = Requests;
+        }
+
+        private static void UpdateLayout(STRQ STRQFile)
+        {
+            int OldRequestCount = BitConverter.ToInt32(STRQFile.HeaderData, RequestCountOffset);
+            int OldRequestStart = BitConverter.ToInt32(STRQFile.HeaderData, RequestStartOffset);
+            int OldSpeakerStart = AlignTables(OldRequestStart + OldRequestCount * STRQRequest.Size);
+
+            STRQFile.Entries = STRQFile.STRQEntries.Count;
+
+            int RequestStart = RE5EntriesStart + STRQFile.Entries * RE5EntrySize;
+            int SpeakerStart = AlignTables(RequestStart + STRQFile.Requests.Count * STRQRequest.Size);
+
+            BitConverter.GetBytes(STRQFile.Requests.Count).CopyTo(STRQFile.HeaderData, RequestCountOffset);
+            BitConverter.GetBytes(RequestStart).CopyTo(STRQFile.HeaderData, RequestStartOffset);
+
+            for (int i = 0; i < SpeakerTables; i++)
+            {
+                int Offset = SpeakerStartOffset + i * 4;
+                int TableStart = BitConverter.ToInt32(STRQFile.HeaderData, Offset) - OldSpeakerStart + SpeakerStart;
+                BitConverter.GetBytes(TableStart).CopyTo(STRQFile.HeaderData, Offset);
+            }
+
+            STRQFile.UnknownData = new byte[SpeakerStart - RequestStart + STRQFile.SpeakerData.Length];
+
+            for (int i = 0; i < STRQFile.Requests.Count; i++)
+                STRQFile.Requests[i].Data.CopyTo(STRQFile.UnknownData, i * STRQRequest.Size);
+
+            STRQFile.SpeakerData.CopyTo(STRQFile.UnknownData, SpeakerStart - RequestStart);
+
+            int FileNamePos = RequestStart + STRQFile.UnknownData.Length;
+
+            for (int i = 0; i < STRQFile.Entries; i++)
+            {
+                STRQEntry Entry = STRQFile.STRQEntries[i];
+                Entry.Index = i;
+                Entry.FileNamePos = FileNamePos;
+                FileNamePos += StringHelper.PathEncoding.GetByteCount(Entry.Path + Entry.Name) + 1;
+            }
+        }
+
         public static void WriteSTRQ(string FilePath, STRQ STRQFile)
         {
+            if (STRQFile.Requests != null)
+                UpdateLayout(STRQFile);
+
             using (FileStream FS = new FileStream(FilePath, FileMode.Create))
             {
                 using (BinaryWriter BW = new BinaryWriter(FS))
@@ -282,6 +389,12 @@ namespace MTF.SoundTool.Base.Helpers
         {
             bool Changed = Entry.Duration != Info.Samples || Entry.Channels != Info.Channels;
 
+            if (UsesFormat(STRQFile.Version, Info.Format))
+            {
+                Changed |= Entry.FileSize != Info.FileSize;
+                Entry.FileSize = Info.FileSize;
+            }
+
             Entry.Duration = Info.Samples;
             Entry.Channels = Info.Channels;
 
@@ -311,6 +424,130 @@ namespace MTF.SoundTool.Base.Helpers
             string ExpectedPath = (Entry.Path + Entry.Name).Replace('/', '\\');
 
             return Candidates.FirstOrDefault(x => Path.Combine(Path.GetDirectoryName(x), Path.GetFileNameWithoutExtension(x)).EndsWith(ExpectedPath, StringComparison.OrdinalIgnoreCase));
+        }
+
+        public static string GetGamePath(string FilePath)
+        {
+            string Folder = Path.GetDirectoryName(FilePath) + @"\";
+            int Start = Folder.LastIndexOf(@"\sound\", StringComparison.OrdinalIgnoreCase);
+
+            return Start < 0 ? null : Folder.Substring(Start + 1);
+        }
+
+        public static STRQEntry AddEntry(STRQ STRQFile, string GamePath, string Name, SoundInfo Info)
+        {
+            STRQEntry Entry = new STRQEntry();
+            Entry.Path = StringHelper.ValidatePath(GamePath);
+            Entry.Name = StringHelper.ValidateName(Name);
+            Entry.SampleRate = 48000;
+            Entry.LoopStart = -1;
+            Entry.LoopEnd = -1;
+
+            if (Entry.Name.Length == 0 || STRQFile.STRQEntries.Any(x => string.Equals(x.Path + x.Name, Entry.Path + Entry.Name, StringComparison.OrdinalIgnoreCase)))
+                return null;
+
+            ApplySoundInfo(STRQFile, Entry, Info);
+            STRQFile.STRQEntries.Add(Entry);
+            UpdateLayout(STRQFile);
+
+            return Entry;
+        }
+
+        public static int RemoveEntries(STRQ STRQFile, IEnumerable<STRQEntry> Entries)
+        {
+            HashSet<STRQEntry> Removed = new HashSet<STRQEntry>(Entries);
+            List<STRQEntry> Kept = STRQFile.STRQEntries.Where(x => !Removed.Contains(x)).ToList();
+            int Silenced = 0;
+
+            foreach (STRQRequest Request in STRQFile.Requests.Where(x => x.SoundIndex >= 0))
+            {
+                int NewIndex = Kept.IndexOf(STRQFile.STRQEntries[Request.SoundIndex]);
+
+                if (NewIndex >= 0)
+                    Request.SoundIndex = NewIndex;
+                else
+                {
+                    SilenceRequest(Request);
+                    Silenced++;
+                }
+            }
+
+            STRQFile.STRQEntries.RemoveAll(x => Removed.Contains(x));
+            UpdateLayout(STRQFile);
+
+            return Silenced;
+        }
+
+        public static STRQRequest AddRequest(STRQ STRQFile)
+        {
+            int RequestNumber = STRQFile.Requests.Count == 0 ? 0 : STRQFile.Requests.Max(x => x.RequestNumber) + 1;
+
+            if (RequestNumber > ushort.MaxValue || STRQFile.Requests.Count == 0)
+                return null;
+
+            STRQRequest Request = new STRQRequest();
+            Request.Data = (byte[])STRQFile.Requests[STRQFile.Requests.Count - 1].Data.Clone();
+            Request.RequestNumber = (ushort)RequestNumber;
+            Request.Link = -1;
+            SilenceRequest(Request);
+
+            STRQFile.Requests.Add(Request);
+            UpdateLayout(STRQFile);
+
+            return Request;
+        }
+
+        public static int RemoveRequests(STRQ STRQFile, IEnumerable<STRQRequest> Requests)
+        {
+            HashSet<STRQRequest> Removed = new HashSet<STRQRequest>(Requests);
+
+            while (STRQFile.Requests.Count > 1 && Removed.Remove(STRQFile.Requests[STRQFile.Requests.Count - 1]))
+                STRQFile.Requests.RemoveAt(STRQFile.Requests.Count - 1);
+
+            foreach (STRQRequest Request in Removed)
+                SilenceRequest(Request);
+
+            UpdateLayout(STRQFile);
+
+            return Removed.Count;
+        }
+
+        public static void SilenceRequest(STRQRequest Request)
+        {
+            Request.Command = (int)STRQCommand.None;
+            Request.SoundIndex = -1;
+        }
+
+        public static void AssignSound(STRQ STRQFile, STRQRequest Request, int SoundIndex)
+        {
+            if (SoundIndex < 0)
+            {
+                SilenceRequest(Request);
+                return;
+            }
+
+            if (Request.IsSilent)
+            {
+                STRQRequest Template = STRQFile.Requests
+                    .Where(x => x != Request && x.Command == (int)STRQCommand.Play && x.SoundIndex >= 0 && x.Volume > 0)
+                    .OrderBy(x => x.Group1 == Request.Group1 && x.Group2 == Request.Group2 ? 0 : 1)
+                    .ThenBy(x => Math.Abs(x.RequestNumber - Request.RequestNumber))
+                    .FirstOrDefault();
+
+                ushort RequestNumber = Request.RequestNumber;
+                short Link = Request.Link;
+
+                if (Template != null)
+                    Request.Data = (byte[])Template.Data.Clone();
+                else if (Request.Volume <= 0)
+                    Request.Volume = 127;
+
+                Request.RequestNumber = RequestNumber;
+                Request.Link = Link;
+                Request.Command = (int)STRQCommand.Play;
+            }
+
+            Request.SoundIndex = SoundIndex;
         }
 
         public static void UpdateEntries(STRQ STRQFile)
